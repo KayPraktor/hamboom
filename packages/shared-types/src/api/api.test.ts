@@ -10,7 +10,11 @@ import {
   boardSummary,
   billingPeriods,
   checkoutBody,
+  comment,
+  commentTextBody,
+  commentThread,
   createBoardBody,
+  createCommentThreadBody,
   createInviteBody,
   folder,
   invoice,
@@ -36,6 +40,10 @@ import {
   adminStatsQuery,
   adminFeatureFlag,
   systemStatus,
+  template,
+  templateCategories,
+  boardVersion,
+  createBoardVersionBody,
 } from "./index.ts";
 
 const ID = "018f7c4e-9c1a-7c2b-8e3d-1a2b3c4d5e6f";
@@ -121,7 +129,7 @@ describe("قراردادِ DTO — معتبر می‌گذرد، نامعتبر �
         .success,
     ).toBe(true);
     // accessModeِ نامعتبر رد می‌شود
-    expect(board.safeParse({ ...b, accessMode: "link_comment" }).success).toBe(false);
+    expect(board.safeParse({ ...b, accessMode: "public" }).success).toBe(false);
   });
 
   it("apiError: قالب و کدِ نامعتبر", () => {
@@ -138,17 +146,22 @@ describe("قیدهای مرزیِ نقش — گام ۲٫۲", () => {
     expect(boardRoles).toEqual(["owner", "editor", "commenter", "viewer"]);
   });
 
-  it("assignableBoardRoles شاملِ commenter نیست و زیرمجموعه‌ی boardRoles است (واگرایی ناممکن)", () => {
-    expect(assignableBoardRoles).toEqual(["owner", "editor", "viewer"]);
-    expect(assignableBoardRoles as readonly string[]).not.toContain("commenter");
+  it("هر چهار نقش قابلِ‌تخصیص است و زیرمجموعه‌ی boardRoles می‌مانَد (واگرایی ناممکن)", () => {
+    expect(assignableBoardRoles).toEqual(["owner", "editor", "commenter", "viewer"]);
     // ناوردا: هر نقشِ قابلِ‌تخصیص حتماً یک boardRole است (تایپش با satisfies قفل است؛ این هم runtime)
     expect(assignableBoardRoles.every((r) => (boardRoles as readonly string[]).includes(r))).toBe(
       true,
     );
   });
 
-  it("boardAccessModes شاملِ link_comment نیست (تا فاز ۱۰)", () => {
-    expect(boardAccessModes as readonly string[]).not.toContain("link_comment");
+  it("سه حالتِ لینک: دیدن، کامنت، ویرایش", () => {
+    expect(boardAccessModes).toEqual([
+      "private",
+      "team",
+      "link_view",
+      "link_comment",
+      "link_edit",
+    ]);
   });
 });
 
@@ -186,11 +199,58 @@ describe("DTOها/بدنه‌های گام ۶ (sdk مصرف‌کننده)", () =
     expect(createInviteBody.safeParse({ phone: "09121234567", role: "owner" }).success).toBe(false); // owner قابلِ‌تخصیص نیست
   });
 
-  it("putAccessBody: accessMode از boardAccessMode؛ link_comment رد", () => {
+  it("putAccessBody: accessMode از boardAccessMode؛ مقدارِ ناشناخته رد", () => {
     expect(putAccessBody.safeParse({ accessMode: "link_edit", regenerate: true }).success).toBe(
       true,
     );
-    expect(putAccessBody.safeParse({ accessMode: "link_comment" }).success).toBe(false);
+    expect(putAccessBody.safeParse({ accessMode: "link_admin" }).success).toBe(false);
+  });
+});
+
+describe("کامنت — ADR-074 و ADR-078، M7 فاز ۶", () => {
+  const POINT = { kind: "point", x: -120.5, y: 40 };
+  const ON_ELEMENT = { kind: "element", elementId: "stk_1", relX: 0.25, relY: 1, x: 10, y: 20 };
+  const COMMENT = {
+    id: ID,
+    threadId: ID,
+    author: PUBLIC,
+    body: `سلام <@${ID}>`,
+    mentions: [PUBLIC],
+    createdAt: DATE,
+    editedAt: null,
+  };
+
+  it("گفت‌وگو و پیام round-trip می‌شوند", () => {
+    const thread = {
+      id: ID,
+      boardId: ID,
+      anchor: ON_ELEMENT,
+      createdBy: PUBLIC,
+      createdAt: DATE,
+      resolvedAt: null,
+      resolvedBy: null,
+      comments: [COMMENT],
+    };
+    expect(commentThread.parse(thread)).toEqual(thread);
+    expect(comment.parse(COMMENT)).toEqual(COMMENT);
+  });
+
+  it("سنجاقِ چسبیده جای نسبی **و** جای مطلق دارد؛ یکی کم باشد رد می‌شود", () => {
+    const ok = (anchor: unknown) => createCommentThreadBody.safeParse({ anchor, body: "x" }).success;
+    expect(ok(POINT)).toBe(true);
+    expect(ok(ON_ELEMENT)).toBe(true);
+    expect(ok({ ...ON_ELEMENT, relX: undefined })).toBe(false);
+    expect(ok({ ...ON_ELEMENT, x: undefined })).toBe(false);
+    expect(ok({ ...ON_ELEMENT, relY: 1.2 })).toBe(false);
+    expect(ok({ ...POINT, x: Number.POSITIVE_INFINITY })).toBe(false);
+  });
+
+  it("متن: فاصله‌ی دو سر می‌رود؛ خالی، بلندتر از سقف و بایتِ صفر رد می‌شوند", () => {
+    expect(commentTextBody.parse({ body: "  سلام " })).toEqual({ body: "سلام" });
+    expect(commentTextBody.safeParse({ body: "   " }).success).toBe(false);
+    expect(commentTextBody.safeParse({ body: "ا".repeat(4000) }).success).toBe(true);
+    expect(commentTextBody.safeParse({ body: "ا".repeat(4001) }).success).toBe(false);
+    expect(commentTextBody.safeParse({ body: "a\u0000b" }).success).toBe(false);
   });
 });
 
@@ -402,5 +462,62 @@ describe("پنلِ ادمین — آمار و وضعیتِ سیستم (M6 فاز
     expect(adminFeatureFlag.parse(F)).toEqual(F);
     expect(adminFeatureFlag.safeParse({ ...F, rolloutPct: 101 }).success).toBe(false);
     expect(adminFeatureFlag.safeParse({ ...F, teamIds: ["not-a-uuid"] }).success).toBe(false);
+  });
+});
+
+describe("قالب (M7 فاز ۴)", () => {
+  const T = {
+    id: ID,
+    slug: "swot",
+    title: "تحلیل SWOT",
+    description: "قوت‌ها و ضعف‌ها",
+    category: "strategy",
+  };
+
+  it("فقط دسته‌های شناخته‌شده را می‌پذیرد، و هر دسته یک بار آمده", () => {
+    expect(template.parse(T)).toEqual(T);
+    expect(template.safeParse({ ...T, category: "sales" }).success).toBe(false);
+    expect(new Set(templateCategories).size).toBe(templateCategories.length);
+  });
+
+  it("ساختِ بورد: `templateId` اختیاری است، ولی اگر بیاید باید uuid باشد", () => {
+    expect(createBoardBody.parse({}).templateId).toBeUndefined();
+    expect(createBoardBody.parse({ templateId: ID }).templateId).toBe(ID);
+    expect(createBoardBody.safeParse({ templateId: "swot" }).success).toBe(false);
+  });
+});
+
+describe("تاریخچه‌ی نسخه (M7 فاز ۵)", () => {
+  const V = {
+    id: ID,
+    kind: "manual",
+    label: "پیش از جلسه",
+    createdAt: DATE,
+    createdBy: PUBLIC,
+    expiresAt: DATE,
+  };
+
+  it("نسخه‌ی خودکار نه نام دارد نه سازنده، و آخرین نسخه تاریخِ پاک‌شدن ندارد", () => {
+    expect(boardVersion.parse(V)).toEqual(V);
+    const auto = { ...V, kind: "auto", label: null, createdBy: null, expiresAt: null };
+    expect(boardVersion.parse(auto)).toEqual(auto);
+    expect(boardVersion.safeParse({ ...V, kind: "daily" }).success).toBe(false);
+  });
+
+  it("ثبت: نسخه‌ی دستی نام می‌خواهد، پیش از بازگردانی نه، و خودکار از کاربر پذیرفته نمی‌شود", () => {
+    expect(createBoardVersionBody.parse({ kind: "manual", label: "  نهایی " })).toEqual({
+      kind: "manual",
+      label: "نهایی",
+    });
+    expect(createBoardVersionBody.parse({ kind: "pre_restore" })).toEqual({ kind: "pre_restore" });
+    for (const bad of [
+      {},
+      { kind: "manual" },
+      { kind: "manual", label: "   " },
+      { kind: "manual", label: "ن".repeat(121) },
+      { kind: "auto" },
+    ]) {
+      expect(createBoardVersionBody.safeParse(bad).success).toBe(false);
+    }
   });
 });

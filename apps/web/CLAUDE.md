@@ -43,9 +43,9 @@ file-based یک `routeTree.gen.ts` می‌سازد که هنگامِ `tsc` با�
 | `src/fonts.ts` | گیتِ `document.fonts.ready` (برای بوم، ۸٫۴) | ۸٫۱ ✅ |
 | `src/styles/app.css` | تمِ روشن/تیره + پوسته + فرم‌ها، فقط logical properties | ۸٫۱ ✅ |
 | `src/api/client.ts` | singletonِ `sdk` (access در حافظه، `baseUrl=""`) | ۸٫۲ ✅ |
-| `src/auth/` | `LoginPage` (موبایل/OTP) · `SessionProvider`+`session-context` · `RequireAuth` · `validate` | ۸٫۲ ✅ |
-| `src/dashboard/` | فهرست/ساخت/نشان/جستجو + **ریلِ فولدرِ per-team** (`FolderNav`) + **سطلِ بازیافت** + منوی کارت (`BoardCardMenu`) | ۸٫۳ ✅ |
-| `src/team/` | اعضا/دعوت/نقش + پذیرشِ دعوت | ۸٫۳ ✅ |
+| `src/auth/` | `LoginPage` (موبایل/OTP) · `SessionProvider`+`session-context` · `RequireAuth` · `SignOutButton` · `validate` | ۸٫۲ ✅ · M7 فاز ۷ |
+| `src/dashboard/` | فهرست/ساخت/نشان/جستجو + **ریلِ فولدرِ per-team** (`FolderNav`) + **سطلِ بازیافت** + منوی کارت (`BoardCardMenu`، با تکثیر) + گالریِ «بوردِ جدید» (`NewBoardDialog`) | ۸٫۳ ✅ · M7 فاز ۴ |
+| `src/team/` | اعضا/دعوت/نقش + پذیرشِ دعوت (`/invite#<توکن>`) | ۸٫۳ ✅ · M7 فاز ۷ |
 | `src/board/` | پوسته‌ی بورد: `HamboomCanvas` + `YjsSyncAdapter` + گرفتنِ ویرایشِ محلی + **مکان‌نمای زنده‌ی همتا** + **نوار ابزارِ عمودی** | ۸٫۴/۸٫۵/۹٫۱ ✅ |
 
 ## ★ حضور و دو یافته‌ی ۸٫۵ (لمسِ M1/M2 با تاییدِ مالک)
@@ -130,8 +130,7 @@ file-based یک `routeTree.gen.ts` می‌سازد که هنگامِ `tsc` با�
 - **خوشه‌ی کنترل (`.board-chrome`):** بالا-شروع، z-۱۲ (بالای روکش‌های canvas-core: نوار/زوم=۶، مکان‌نما=۷، context-menu=۱۰).
   بازگشت به داشبورد + **عنوان (کلیک = تغییرِ نامِ درجا، مثلِ «Click to rename» میرو)** + نشانگرِ وضعیت (نقطه‌ی رنگی +
   متنِ کوتاه) + دکمه‌ی `⋯`. نوتیسِ خطا شناور شد (`.board-notice--float`، وسطِ بالا با `inset-inline:0 + margin auto`).
-- **منوی ⋯ ([`BoardMenu.tsx`](src/board/BoardMenu.tsx)):** فقط قابلیت‌های **واقعی**، هیچ فاز-۱۰ی (نه Export/History/
-  Template/Comment)، **نه Duplicate** (endpointش content-less است) و **نه ★** (به‌خواستِ مالک). استایل از `.card-menu`ِ
+- **منوی ⋯ ([`BoardMenu.tsx`](src/board/BoardMenu.tsx)):** فقط قابلیت‌های **واقعی** (خروجی از M7 فاز ۳ آمد، تاریخچه از فاز ۵ و اشتراک‌گذاری از فاز ۶) و **نه ★** (به‌خواستِ مالک). تکثیر و قالب از M7 فاز ۴ واقعی‌اند، ولی جایشان داشبورد است: هر دو بوردِ **دیگری** می‌سازند. استایل از `.card-menu`ِ
   `BoardCardMenu` reuse. آیتم‌ها:
   - **نمایش (محلی، هم‌گام‌نمی‌شود):** شبکه (`gridModeEnabled`)/چسبیدن (`objectsSnapModeEnabled`) با
     `updateScene({appState}, captureUpdate:"NEVER")` · مکان‌نمای همکاران (فقط گیتِ رندرِ `PeerCursors`؛ نوارِ حضور همیشه
@@ -140,11 +139,46 @@ file-based یک `routeTree.gen.ts` می‌سازد که هنگامِ `tsc` با�
     `flushRemote` می‌زند). صفر منطقِ نو.
   - **بورد:** تغییرِ نام (`useRenameBoard`→`PATCH /boards`، ویرایشگر+، از عنوان یا منو) · حذف (`useTrashBoard`→`DELETE
     /boards`→بازگشت به داشبورد، فقط owner، با confirm). گیتِ نقش از `board.data.myRole`.
+  - **خروجی (همه‌ی نقش‌ها، M7 فاز ۳):** [`ExportPanel`](src/board/ExportPanel.tsx) جای منو باز می‌شود (فرم است، پس `role="dialog"` نه `menu`).
+    [`board-export.ts`](src/board/board-export.ts) کدِ خروجی را با `import()` می‌گیرد؛ ⚠️ از `@hamboom/canvas-core/export` فقط **نوع** را استاتیک import کن،
+    وگرنه ۶۸KB فونت واردِ chunkِ ورودی می‌شود (تستِ E2E قرمز می‌شود). هشدارِ کاهشِ وضوح و تصویرِ نرسیده داخلِ خودِ پنل می‌مانَد، نه در نوتیسِ ۴ثانیه‌ای.
+  - **تاریخچه (ویرایشگر+، M7 فاز ۵، [ADR-077](../../ARCHITECTURE_DECISIONS.md#adr-077)):** [`VersionsPanel`](src/board/VersionsPanel.tsx) فهرست و ثبت، [`VersionPreview`](src/board/VersionPreview.tsx) یک
+    `<dialog>` با بومِ دومِ فقط‌خواندنی، [`board-versions.ts`](src/board/board-versions.ts) محاسبه‌ی تفاوت. بازگردانی همان `emitElementChanges` است **بدونِ `gestureId`** ⇒ یک `Ctrl+Z`ِ جدا؛ `emit` فقط سند را می‌نویسد، پس
+    بومِ همین تب را `BoardPage` خودش می‌رسانَد. ⚠️ بومِ دوم باید منتظرِ اولین `onChange` بماند: موتور api را پیش از صحنه‌ی اولیه‌ی **خالیِ** خودش می‌دهد و آن صحنه محتوای زودتر را پاک می‌کند.
+    ⚠️ میان‌برهای `window` وقتی `dialog[open]` هست کاری نمی‌کنند، وگرنه کلیدِ داخلِ پیش‌نمایش ابزارِ بوردِ زنده را عوض می‌کند.
+  - **اشتراک‌گذاری (فقط مالک، M7 فاز ۶، [ADR-078](../../ARCHITECTURE_DECISIONS.md#adr-078)):** [`SharePanel`](src/board/SharePanel.tsx) و [`board-sharing.ts`](src/board/board-sharing.ts). حالتِ دسترسی با
+    **دکمه** ذخیره می‌شود نه با خودِ انتخاب، و پیامدش پیش از ذخیره نوشته می‌شود. سرور توکن را فقط هنگامِ ساختن می‌دهد؛ پنلی که بسته و باز شود فقط می‌تواند لینکِ تازه بسازد.
+  - **`Esc` در پنل‌ها** از [`use-escape.ts`](src/board/use-escape.ts) روی `window` می‌آید و فقط **آخرین پنلِ بازشده** را می‌بندد، نه از `onKeyDown`ِ پنل: مرورگر فوکوس را از دکمه‌ای که حینِ کار غیرفعال می‌شود برمی‌دارد.
+- **گالریِ «بوردِ جدید» ([`NewBoardDialog.tsx`](src/dashboard/NewBoardDialog.tsx)، M7 فاز ۴):** `<dialog>`ِ بومی، اول «بوردِ خالی» بعد قالب‌ها، و بعد از ساخت
+  **همان بورد باز می‌شود** (برای بوردِ خالی هم). فهرست از `GET /templates` می‌آید ولی تصویرها با `import.meta.glob` **داخلِ باندل**‌اند
+  ([`template-thumbnails.ts`](src/dashboard/template-thumbnails.ts))، پس نه انبار می‌خواهند نه میزبانِ دیگر. قالبِ بی‌تصویر با نامش نشان داده می‌شود، نه با قابِ شکسته.
+  ⚠️ jsdom `showModal` ندارد؛ بدلش در `src/test-setup.ts` است، کنارِ پاک‌سازیِ هر فایلِ تست (گیت همه را در یک فرایند اجرا می‌کند و کتابخانه فقط یک بار ثبتش می‌کرد).
+- **نمای اولِ بورد (`showFirstContent` در `BoardPage`):** بارِ اول که محتوا می‌رسد کلِ بورد در نما جا می‌شود، مگر کاربر از قبل دست به بوم زده باشد. ⚠️ محتوا دو راه دارد:
+  از IndexedDB با `replaceDocument`، و در اولین بازکردن از سرور با `applyRemoteChanges` (سوکت دیرتر از بوم وصل می‌شود)؛ گیتِ یک‌باره روی **هر دو** است.
+  `CONTROL_INSETS` جای کنترل‌های شناور را کم می‌کند و دکمه‌ی «جا شدن» هم همان را به کار می‌برد.
 - **سایدبارِ داشبورد ([`FolderNav.tsx`](src/dashboard/FolderNav.tsx)):** فقط نظم — آیکون‌های خطیِ تک‌رنگِ **هم‌تراز**
   (`.nav-item__icon`/`.nav-item__label`) جای ایموجیِ درون‌متن + برچسبِ بخشِ **«فضاها»** + سرتیترِ تیمِ روشن‌تر +
   تورفتگیِ فولدر. ⚠️ **بدونِ `letter-spacing`** روی برچسبِ فارسی (خطِ متصل می‌شکند). صفر فیچرِ نو.
 - ⚠️ **screenshot در این محیط time-out می‌کند** (بومِ excalidraw روی GPU composite)؛ اثباتِ رابط با اندازه‌گیریِ
   `getBoundingClientRect` + کلیکِ واقعی + `read_network_requests` انجام شد، نه صرفاً چشمی.
+
+## ★ کامنت و منشن (M7 فاز ۶، [ADR-074](../../ARCHITECTURE_DECISIONS.md#adr-074)/[ADR-078](../../ARCHITECTURE_DECISIONS.md#adr-078))
+
+- **سنجاق‌ها ([`CommentPins`](src/board/CommentPins.tsx)) React‌اند، نه عنصرِ بوم.** جایشان از [`comment-anchor.ts`](src/board/comment-anchor.ts) می‌آید و با [`scene-signal.ts`](src/board/scene-signal.ts) دوباره
+  کشیده می‌شوند. ⚠️ هر راهِ تازه‌ای که صحنه را عوض کند باید `sceneSignal.notify()` بزند، وگرنه سنجاق سرِ جای قبلی می‌مانَد تا چیزِ دیگری صفحه را دوباره بکشد. نبودنش معمولاً **دیده نمی‌شود**، چون حضورِ همکار و «ذخیره شد» هم همین کار را می‌کنند؛ تستِ E2E برای همین در آن قدم فقط خودِ تغییر را به مهمان می‌رسانَد. `getSceneElementsIncludingDeleted` عمدی است.
+- **خبرِ زنده ([`comment-news.ts`](src/board/comment-news.ts)):** رویدادِ بی‌محتوا ⇒ خواندنِ دوباره از api، حداکثر هر ۵ ثانیه؛ و یک بار بعد از هر اتصالِ دوباره.
+- **متن سه شکل دارد ([`comment-text.ts`](src/board/comment-text.ts)):** ذخیره `<@شناسه>`، جعبه‌ی نوشتن `@نام`، صفحه فقط نام. نام‌ها در طولِ نوشتن ثابت می‌مانند تا هم‌نامِ تازه‌وارد جای کسی را که انتخاب شده نگیرد.
+- **گفت‌وگوی باز در نشانی است** (`?thread=`)؛ «منشن‌های من» ([`src/mentions/`](src/mentions/)، `/inbox`) به همان می‌رسد. باز بودنِ گفت‌وگو یعنی خوانده شدنِ منشنش.
+- ★★ **نشانی‌ای که خودش کلید است هرگز در مسیر یا پارامتر نمی‌آید.** لینکِ اشتراک `/s#<توکن>` است ([`SharedLinkPage`](src/board/SharedLinkPage.tsx)) و مقصدِ بعد از ورود در `history.state`
+  ([`return-to.ts`](src/auth/return-to.ts))، چون nginx هم نشانی و هم `Referer` را لاگ می‌کند. `RequireAuth returnHere` فقط روی صفحه‌هایی که دکمه‌ی «خروج» ندارند.
+- **دسترسی که برداشته شود** (۴۰۳/۴۰۴ِ `rt-token`) صفحه‌ی باز را هم می‌بندد: `token()`ِ ترابری پرس‌وجوی بورد را باطل می‌کند. سوکت خودش بسته نمی‌شود.
+
+## ★ دعوتِ تیم و خروج (M7 فاز ۷، [ADR-080](../../ARCHITECTURE_DECISIONS.md#adr-080))
+
+- **لینکِ دعوت به خودِ دعوت‌کننده نشان داده می‌شود** تا بفرستد ([`TeamPage`](src/team/TeamPage.tsx))، در هر محیطی. همان [`LinkField`](src/LinkField.tsx)ِ پنلِ اشتراک‌گذاری است؛ با لینکِ تازه `key` هم عوض شود.
+- **ساختنِ تیم در ریلِ داشبورد است** ([`FolderNav`](src/dashboard/FolderNav.tsx)) و با پلنِ رایگان هم کار می‌کند؛ فضای شخصی فقط یک عضو می‌پذیرد. گالریِ «بوردِ جدید» می‌پرسد بورد در کدام فضا ساخته شود.
+- ★★ **«خروج» نشست را در سرور می‌بندد** (`sdk.auth.logout()`) و با `BroadcastChannel` تب‌های دیگرِ همین مرورگر را هم بیرون می‌بَرد. مقصد با **بارگذاریِ کامل** باز می‌شود، نه `navigate`، تا کش و سوکتِ
+  کاربرِ قبلی نماند. ⚠️ نسخه‌ی آفلاینِ بوردها در IndexedDB **می‌مانَد**: پاک‌کردنش ویرایشِ نرسیده را از بین می‌بَرد.
 
 ## ★ پرداخت و اشتراک (M4 فاز ۹)
 
@@ -235,8 +269,12 @@ pnpm --filter @hamboom/web lint
 pnpm --filter @hamboom/web test
 pnpm --filter @hamboom/web build       # tsc --noEmit سپس vite build
 
-# ★★ E2E — چهار مجموعه، **هر کدام پیکربندیِ خودش** (specِ تازه باید در testMatchِ دقیقاً یکی باشد — M6 ۹٫۴)
+# ★★ E2E — شش مجموعه، **هر کدام پیکربندیِ خودش** (specِ تازه باید در testMatchِ دقیقاً یکی باشد — M6 ۹٫۴)
 pnpm --filter @hamboom/web test:e2e        # ۸٫۱ — پنل؛ دو سرورِ **dev** را خودش بالا می‌آورد (فقط panel.spec.ts)
+pnpm --filter @hamboom/web test:e2e:transfer # M7 ۱٫۲ — «ردِ ادعا»؛ api و vite ِ خودش
+pnpm --filter @hamboom/web test:e2e:bundle   # M7 ۳ تا ۷ — خروجی، قالب، تکثیر، تاریخچه، کامنت و لینک با دو کاربر، دعوتِ تیم، و خروج، روی باندلِ ساخته‌شده؛ api، realtime، انبارِ سخت‌گیر و `vite preview` ِ خودش (~۴۵ثانیه، بدونِ ایمیج)
+#   یک spec: `… test:e2e:bundle templates` · قالب‌ها را خودش منتشر می‌کند (تا فاز ۳ نامش `test:e2e:export` بود)
+#   ⚠️ این سه (`test:e2e`، `:transfer`، `:bundle`) هم‌زمان اجرا نشوند: یک `.fixtures.json` دارند
 # سه‌تای زیر **استکِ productionِ محلی** را از قبل بالا می‌خواهند (E2E_COMPOSE_ENV_FILE / E2E_COMPOSE_PROJECT)
 pnpm --filter @hamboom/web test:e2e:p2     # ۸٫۳ — P2 روی باندلِ ساخته‌شده پشتِ nginx + کنترلِ مثبت
 pnpm --filter @hamboom/web test:e2e:csp    # ۸٫۵ — اندازه‌گیریِ CSP: ۹ پالیسی، دو کنترل، یک خودآزمون
@@ -297,5 +335,4 @@ pnpm --filter @hamboom/web test:e2e:assets # ۸٫۶ — زنجیره‌ی تصو
 - اندازه‌گیریِ فاز ۷: chunkِ ورودی **+۵۱۴ B** (دو lazy + دو route + دو آیتمِ ناوبری)؛ chunkِ پنل ۳۱٬۴۹۵ → **۴۲٬۲۹۰** بایت؛ **صفر** میزبانِ خارجی در chunkِ ساخته‌شده.
 - اندازه‌گیریِ فاز ۶: chunkِ ورودی **+۳۴۴ B** (دو lazy + دو route)؛ chunkِ پنل ۱۸٫۵ → **۳۰٫۱KB**.
 - اندازه‌گیریِ فاز ۵: chunkِ ورودی **+۲٬۹۵۳ B** (سه route/lazy + کارتِ معلق + متدهای نوی sdk که در ورودی می‌نشینند)؛ chunkِ پنل ۷٫۶ → **۱۸٫۵KB**.
-- ⚠️ **«خروج» نشست را در سرور نمی‌بندد** (ارثیه‌ی M3: `signOut` فقط توکنِ حافظه را پاک می‌کند، کوکیِ refresh می‌مانَد و بارگذاریِ
-  بعدی همان کاربر را برمی‌گردانَد) — یافته‌ی ۵٫۵، بیرونِ M6؛ برای تعویضِ کاربر در یک مرورگر باید ورودِ نو کوکی را بازنویسی کند.
+- ✅ یافته‌ی ۵٫۵ («خروج» کوکی را زنده می‌گذاشت) در M7 فاز ۷ بسته شد؛ بخشِ «دعوتِ تیم و خروج» بالا.

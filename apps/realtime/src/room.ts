@@ -819,9 +819,13 @@ export function createRoomManager({
       // در عمل یک هشدارِ امنیتیِ کاذب به‌ازای هر اتصالِ سالم می‌ساخت — و هشداری که
       // همیشه می‌آید، همان هشداری است که کسی نمی‌خوانَد.
       //
+      // ★★ و **سندی که سرور از قبل دارد هم نوشتن نیست** (M7 فاز ۷): بیننده‌ای که بورد را دوباره باز می‌کند نسخه‌ی
+      //   خودش را پیشنهاد می‌دهد، و step2 فهرستِ همه‌ی حذف‌شده‌ها را همیشه با خود دارد. پس روی هر بوردی که چیزی از آن
+      //   پاک شده بود، هر بازگشت یک هشدارِ کاذب در لاگ و پیامِ «اجازه‌ی ویرایش ندارید» جلوی کاربر می‌ساخت.
+      //
       // ★ هزینه‌ی این بررسی فقط روی مسیرِ **ردشده** است: کسی که حقِ نوشتن دارد
       //   هرگز از اینجا رد نمی‌شود.
-      if (isEmptyUpdate(peek)) return;
+      if (bringsNothingNew(room.doc, peek)) return;
       denyWrite(room, session);
       return;
     }
@@ -1145,17 +1149,24 @@ function isDocumentEmpty(doc: Y.Doc): boolean {
 }
 
 /**
- * آیا این updateِ Yjs **هیچ** تغییری ندارد؟
+ * آیا این updateِ Yjs چیزی دارد که `doc` از قبل نداشته باشد؟ `true` یعنی نه: یا تهی است، یا هر op و هر حذفش را سند
+ * از قبل دارد.
  *
  * ⚠️ به شکلِ بایتیِ «۰۰ ۰۰» تکیه نمی‌کند: آن یک جزئیاتِ پیاده‌سازیِ codec است.
  * `decodeUpdate` خودِ Yjs را می‌پرسد. اگر هر روز خواندنش شکست خورد، **تهی
  * نیست** برمی‌گردانیم — یعنی به مسیرِ رد می‌رود، نه به مسیرِ اجازه.
  */
-function isEmptyUpdate(decoder: decoding.Decoder): boolean {
+function bringsNothingNew(doc: Y.Doc, decoder: decoding.Decoder): boolean {
   try {
     const update = decoding.readVarUint8Array(decoder);
-    const meta = Y.decodeUpdate(update);
-    return meta.structs.length === 0 && meta.ds.clients.size === 0;
+    const { structs, ds } = Y.decodeUpdate(update);
+    const known = structs.every(
+      ({ id, length }) => id.clock + length <= Y.getState(doc.store, id.client),
+    );
+    if (!known || ds.clients.size === 0) return known;
+    // حذف‌ها ساعتِ خودشان را ندارند، پس جدا سنجیده می‌شوند: افزودنشان به حذف‌های سند نباید چیزی را عوض کند.
+    const deleted = Y.createDeleteSetFromStructStore(doc.store);
+    return Y.equalDeleteSets(Y.mergeDeleteSets([deleted, ds]), deleted);
   } catch {
     return false;
   }

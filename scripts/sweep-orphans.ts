@@ -4,7 +4,7 @@
  * ```bash
  * pnpm infra:sweep-orphans                 # ★ فقط گزارش — هیچ چیزی پاک نمی‌شود
  * pnpm infra:sweep-orphans -- --delete     # ⚠️ واقعاً پاک می‌کند
- * pnpm infra:sweep-orphans -- --self-test  # ★★ چهار سناریو
+ * pnpm infra:sweep-orphans -- --self-test  # ★★ شش سناریو
  * ```
  *
  * ── نشتی‌ای که از M3 ثبت شده بود ──────────────────────────────────────────
@@ -40,6 +40,7 @@ import { createS3ObjectStore } from "@hamboom/storage";
 import type pg from "pg";
 
 import { createDbPool } from "../apps/api/src/plugins/db.ts";
+import { SNAPSHOT_BUCKET_CATALOG_SQL } from "./blob-catalog.ts";
 import { deleteOrphans, planSweep } from "./sweep-orphans-core.ts";
 import type { SweepPlan } from "./sweep-orphans-core.ts";
 
@@ -51,7 +52,7 @@ async function referencedKeys(
   //    باید بمانَد. پاک‌کردنش کارِ گام ۸٫۱ است، نه این.
   const assets = await pool.query<{ storage_key: string }>("SELECT storage_key FROM files");
   const snapshots = await pool.query<{ storage_key: string }>(
-    "SELECT storage_key FROM board_snapshots",
+    `SELECT storage_key FROM (${SNAPSHOT_BUCKET_CATALOG_SQL}) c`,
   );
   return {
     assets: new Set(assets.rows.map((r) => r.storage_key)),

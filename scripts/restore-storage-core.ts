@@ -11,8 +11,8 @@
  * | `count` | هر ورودیِ مانیفست (در دامنه‌ی انتخاب‌شده) بعد از بازیابی در مقصد هست | شیءِ گم‌شده‌ی آینه |
  * | `size` | اندازه‌ی سمتِ مقصد = مانیفست | آینه‌ی بریده/دیسکِ پرشده |
  * | `integrity` | sha256ِ بایت‌های بازیابی‌شده = مانیفست | ★ خرابیِ **هم‌اندازه** — تنها چکی که می‌گیردش |
- * | `catalog` | هر `board_snapshots.storage_key`ِ دیتابیس در مقصد بایت دارد | ★ کلیدی که dump می‌شناسد و آینه ندیده (پنجره‌ی compactor) |
- * | `opens` | بایت‌های هر snapshotِ کاتالوگ‌شده یک Y.Docِ معتبر با همان `state_vector`ِ ردیف می‌سازند | همان بازخوانی‌ای که compactor بعد از put می‌کند |
+ * | `catalog` | هر کلیدِ کاتالوگ ([`blob-catalog.ts`](blob-catalog.ts): snapshot، نسخه و قالب) در مقصد بایت دارد | ★ کلیدی که dump می‌شناسد و آینه ندیده (پنجره‌ی compactor) |
+ * | `opens` | بایت‌های هر snapshotِ کاتالوگ‌شده یک Y.Docِ معتبر با همان `state_vector`ِ ردیف می‌سازند؛ قالب که state vector ندارد باید باز شود و **خالی نباشد** | همان بازخوانی‌ای که compactor بعد از put می‌کند |
  * | `vacuous` | دامنه‌ی انتخاب‌شده دستِ‌کم یک شیء دارد | بازیابیِ «هیچ» که سبزِ دروغین می‌شد |
  *
  * ⚠️ ورودیِ مانیفستِ **قدیمیِ** M5 (بی‌sha) نمی‌تواند `integrity` را پاس کند — «نمی‌دانم» قرمز
@@ -25,6 +25,7 @@ import type { ObjectStore } from "@hamboom/storage";
 import * as Y from "yjs";
 
 import { mirrorKeyOf, type MirrorEntry, type StorageManifest } from "./backup-run.ts";
+import { TEMPLATE_DOC_PREFIX, type CatalogRow } from "./blob-catalog.ts";
 
 export type StorageCheckId = "count" | "size" | "integrity" | "catalog" | "opens" | "vacuous";
 
@@ -33,14 +34,6 @@ export interface StorageCheck {
   name: string;
   ok: boolean;
   detail: string;
-}
-
-/** یک ردیفِ `board_snapshots` — آنچه چک‌های `catalog`/`opens` لازم دارند. */
-export interface SnapshotRow {
-  storageKey: string;
-  byteSize: number;
-  /** `state_vector`ِ ردیف — همان چیزی که compactor بعد از put با بازخوانی مقایسه کرد. */
-  stateVector: Uint8Array;
 }
 
 export interface RestoreScope {
@@ -57,8 +50,8 @@ export interface RestoreInput {
   target: ObjectStore;
   manifest: StorageManifest;
   scope: RestoreScope;
-  /** ردیف‌های `board_snapshots` برای چک‌های `catalog`/`opens` — `null` = این باکت snapshot نیست (assets). */
-  snapshots: SnapshotRow[] | null;
+  /** ردیف‌های کاتالوگ برای چک‌های `catalog`/`opens` — `null` = این باکت سند ندارد (assets). */
+  snapshots: CatalogRow[] | null;
   /** `true` = فقط چک‌ها، بدونِ کپی (مقصد از قبل پر شده). */
   verifyOnly?: boolean;
 }
@@ -218,8 +211,12 @@ export async function restoreAndVerify(input: RestoreInput): Promise<StorageChec
       try {
         const doc = new Y.Doc();
         Y.applyUpdate(doc, bytes);
-        const sv = Y.encodeStateVector(doc);
-        if (Buffer.compare(Buffer.from(sv), Buffer.from(row.stateVector)) !== 0) {
+        if (row.stateVector === null) {
+          // قالب: چیزی برای مقایسه ثبت نشده، ولی «بی‌خطا باز شد» هم کافی نیست — سندِ تهی هم بی‌خطا باز می‌شود.
+          if (doc.getMap("elements").size === 0) badDoc.push(`${row.storageKey} (بدونِ هیچ عنصر)`);
+        } else if (
+          Buffer.compare(Buffer.from(Y.encodeStateVector(doc)), Buffer.from(row.stateVector)) !== 0
+        ) {
           badDoc.push(`${row.storageKey} (state vector ≠ ردیف)`);
         }
         doc.destroy();
@@ -236,13 +233,19 @@ export async function restoreAndVerify(input: RestoreInput): Promise<StorageChec
     //    دیتابیسِ **خراب** می‌خوانَد؛ صفر ردیف ⇒ «۰ ردیف، همه با بایت» و «۰ سند بازخوانی شد»، هر دو ✔.
     //    یعنی دقیقاً چکی که باید جفتِ ناهم‌خوانِ dump↔آینه را بگیرد، وقتی بیشترین نیاز به آن هست
     //    هیچ‌چیز را نمی‌سنجید. همان قاعده‌ی چکِ `vacuous`، یک لایه پایین‌تر: «هیچ» اثبات نیست.
-    const emptyCatalog = inScope.length === 0 && entries.length > 0;
+    //
+    // ★ M7: و چند ردیفِ **قالب** جای snapshot را نمی‌گیرند — دیتابیسی که فقط قالب می‌شناسد هم همان دیتابیسِ اشتباه است.
+    const boardEntries = entries.filter((e) => !e.key.startsWith(TEMPLATE_DOC_PREFIX));
+    const emptyCatalog =
+      (inScope.length === 0 && entries.length > 0) ||
+      (boardEntries.length > 0 &&
+        inScope.every((r) => r.storageKey.startsWith(TEMPLATE_DOC_PREFIX)));
     const emptyCatalogDetail =
       `مانیفست ${String(entries.length)} شیء برای این باکت دارد ولی دیتابیسی که کاتالوگ از آن خوانده شد ` +
-      "**هیچ** snapshotی نمی‌شناسد — دیتابیسِ اشتباه؟ اگر دیتابیس هم بازیابی شده: --database=hamboom_restore_drill";
+      "**هیچ** snapshotِ بوردی نمی‌شناسد — دیتابیسِ اشتباه؟ اگر دیتابیس هم بازیابی شده: --database=hamboom_restore_drill";
     add(
       "catalog",
-      "★ هر snapshotی که دیتابیس می‌شناسد، در مقصد بایت دارد",
+      "★ هر سندی که دیتابیس می‌شناسد (snapshot، نسخه و قالب)، در مقصد بایت دارد",
       noBytes.length === 0 && !emptyCatalog,
       emptyCatalog
         ? emptyCatalogDetail
@@ -252,7 +255,7 @@ export async function restoreAndVerify(input: RestoreInput): Promise<StorageChec
     );
     add(
       "opens",
-      "★ بایت‌های هر snapshot یک Y.Docِ معتبر با همان state vectorِ ردیف می‌سازند",
+      "★ بایت‌های هر سند باز می‌شوند: snapshot با همان state vectorِ ردیف، قالب با دستِ‌کم یک عنصر",
       badDoc.length === 0 && noBytes.length === 0 && !emptyCatalog,
       emptyCatalog
         ? "هیچ ردیفی نبود که بازخوانی شود — «صفر سند» چیزی را اثبات نمی‌کند"

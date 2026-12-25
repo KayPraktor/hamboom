@@ -1,13 +1,15 @@
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { useSession } from "../auth/session-context.ts";
+import { SignOutButton } from "../auth/SignOutButton.tsx";
+import { MentionsLink } from "../mentions/MentionsLink.tsx";
 
 /**
  * پوسته‌ی ریشه — هدر + محتوای مسیر. جهت از `<html dir="rtl">` می‌آید؛ اینجا فقط
  * logical properties (ADR-016). کاربر + خروج وقتی وارد شده در هدر می‌آید.
  */
 export function RootLayout() {
-  const { status, user, signOut } = useSession();
+  const { status, user } = useSession();
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -20,10 +22,9 @@ export function RootLayout() {
         </Link>
         {status === "authenticated" && user !== null && (
           <div className="app-header__user">
+            <MentionsLink />
             <span>{user.displayName}</span>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={signOut}>
-              خروج
-            </button>
+            <SignOutButton />
           </div>
         )}
       </header>

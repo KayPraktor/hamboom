@@ -26,8 +26,6 @@ export interface ToolMeta {
   labelKey: string;
   /** میانبرِ تک‌حرفیِ کوچک. */
   shortcut: string;
-  /** هنوز پیاده نشده (محتوایش کار M3) — دکمه «به‌زودی» و غیرفعالِ بصری می‌شود. */
-  comingSoon?: boolean;
 }
 
 export const HB_TOOLS: readonly ToolMeta[] = [
@@ -40,7 +38,7 @@ export const HB_TOOLS: readonly ToolMeta[] = [
   { id: "pen", labelKey: "tool.pen", shortcut: "p" },
   { id: "image", labelKey: "tool.image", shortcut: "u" },
   { id: "frame", labelKey: "tool.frame", shortcut: "f" },
-  { id: "comment", labelKey: "tool.comment", shortcut: "k", comingSoon: true },
+  { id: "comment", labelKey: "tool.comment", shortcut: "k" },
   { id: "eraser", labelKey: "tool.eraser", shortcut: "e" },
   { id: "laser", labelKey: "tool.laser", shortcut: "l" },
 ];

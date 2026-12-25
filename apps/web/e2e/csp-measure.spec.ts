@@ -135,10 +135,9 @@ test("★★ کدام دایرکتیوهای CSP بوم را می‌شکنند �
 
   // ── یک بوردِ واقعی می‌سازیم و نشانی‌اش را برمی‌داریم ──
   await page.getByRole("button", { name: "بوردِ جدید" }).click();
-  const boardLink = page.locator('a[href^="/b/"]').first();
-  await expect(boardLink).toBeVisible({ timeout: 30_000 });
-  const boardUrl = (await boardLink.getAttribute("href")) ?? "";
-  expect(boardUrl).toMatch(/^\/b\//);
+  await page.getByRole("button", { name: /بوردِ خالی/ }).click();
+  await expect(page).toHaveURL(/\/b\//, { timeout: 30_000 });
+  const boardUrl = new URL(page.url()).pathname;
 
   // ★★ هدرِ **واقعیِ** پاسخِ سند — تنها راهی که «تخلفِ صفر» را از «پالیسی اصلاً نرسید» جدا می‌کند.
   let documentCsp: string | undefined;

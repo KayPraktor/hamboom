@@ -63,6 +63,61 @@ describe("createClient", () => {
     expect(client.getAccessToken()).toBe("new-tok");
   });
 
+  it("★ خروج: کوکی همراهش می‌رود و توکنِ حافظه پاک می‌شود", async () => {
+    const seen: string[] = [];
+    const client = createClient({
+      baseUrl: "",
+      fetch: (url, init) => {
+        const auth = (init.headers as Record<string, string>).authorization ?? "بی‌توکن";
+        seen.push(`${String(init.method)} ${url} ${String(init.credentials)} ${auth}`);
+        return Promise.resolve(json(200, { ok: true }));
+      },
+    });
+    client.setAccessToken("tok");
+    await client.auth.logout();
+    expect(seen).toEqual(["POST /auth/logout include بی‌توکن"]);
+    expect(client.getAccessToken()).toBeNull();
+  });
+
+  it("★★ خروجی که به سرور نرسید خطا می‌دهد و خودش را خروج جا نمی‌زند", async () => {
+    const client = createClient({
+      baseUrl: "",
+      fetch: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    client.setAccessToken("tok");
+    await expect(client.auth.logout()).rejects.toThrow("Failed to fetch");
+    expect(client.getAccessToken()).toBe("tok");
+  });
+
+  it("خروج پشتِ refreshِ در راه می‌ایستد، وگرنه آن پاسخ توکن را بعد از خروج برمی‌گردانَد", async () => {
+    let finishRefresh: () => void = () => undefined;
+    const order: string[] = [];
+    let first = true;
+    const client = createClient({
+      baseUrl: "",
+      fetch: (url) => {
+        order.push(url);
+        if (url === "/auth/refresh")
+          return new Promise((done) => {
+            finishRefresh = () => done(json(200, { accessToken: "late" }));
+          });
+        if (url === "/boards" && first) {
+          first = false;
+          return Promise.resolve(json(401, err("UNAUTHORIZED")));
+        }
+        return Promise.resolve(json(200, { boards: [], ok: true }));
+      },
+    });
+    client.setAccessToken("old");
+    const listing = client.boards.list();
+    await new Promise((tick) => setTimeout(tick, 0));
+    const leaving = client.auth.logout();
+    finishRefresh();
+    await Promise.all([listing, leaving]);
+    expect(order.indexOf("/auth/logout")).toBeGreaterThan(order.indexOf("/auth/refresh"));
+    expect(client.getAccessToken()).toBeNull();
+  });
+
   it("refreshِ ناموفق → onSessionEnded صدا می‌شود و ۴۰۱ سطح می‌آید", async () => {
     let ended = false;
     const client = createClient({

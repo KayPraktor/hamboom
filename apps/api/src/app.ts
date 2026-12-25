@@ -32,10 +32,13 @@ import { registerBillingRoutes } from "./routes/billing.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerBoardAccessRoutes } from "./routes/board-access.ts";
 import { registerBoardRoutes } from "./routes/boards.ts";
+import { registerBoardVersionRoutes } from "./routes/board-versions.ts";
+import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerDocsRoutes } from "./routes/docs.ts";
 import { registerFolderRoutes } from "./routes/folders.ts";
 import { registerMeRoutes } from "./routes/me.ts";
 import { registerTeamRoutes } from "./routes/teams.ts";
+import { registerTemplateRoutes } from "./routes/templates.ts";
 import { createSmsProvider } from "./sms.ts";
 
 /**
@@ -244,7 +247,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const snapshots = options.snapshots ?? createSnapshotObjectStore(config);
   const assetStore = options.assets ?? createAssetObjectStore(config);
   // ★ M6 ۷٫۴ — فقط‌خواندنی و اختیاری؛ `null` یعنی چکِ پشتیبان «نمی‌دانم» می‌گوید، نه «خراب».
-  const backupStore = options.backups === undefined ? createBackupObjectStore(config) : options.backups;
+  const backupStore =
+    options.backups === undefined ? createBackupObjectStore(config) : options.backups;
   // ★ fileId از نوعِ uuid ساخته می‌شود چون کلیدِ اصلیِ جدولِ `files` است.
   const assetService = createAssetService({
     objectStore: assetStore,
@@ -282,10 +286,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerTeamRoutes(app, {
     pool,
     requireAuth,
-    appEnv: config.APP_ENV,
     inviteTtlSeconds: 7 * 24 * 60 * 60, // ۷ روز
   });
   registerFolderRoutes(app, { pool, requireAuth });
+  registerTemplateRoutes(app, { pool });
   registerBoardRoutes(app, {
     pool,
     requireAuth,
@@ -293,7 +297,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     rtTokenTtlSeconds: config.RT_TOKEN_TTL_SECONDS,
     snapshots,
   });
+  registerBoardVersionRoutes(app, { pool, requireAuth, snapshots });
   registerBoardAccessRoutes(app, { pool, requireAuth });
+  registerCommentRoutes(app, { pool, requireAuth });
   registerAssetRoutes(app, {
     pool,
     requireAuth,
@@ -356,9 +362,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       pool,
       stores: { assets: assetStore, snapshots, backups: backupStore },
       redis:
-        config.REDIS_URL === undefined
-          ? null
-          : { url: config.REDIS_URL, tls: config.REDIS_TLS },
+        config.REDIS_URL === undefined ? null : { url: config.REDIS_URL, tls: config.REDIS_TLS },
       reconcile: {
         enabled: config.BILLING_RECONCILE_ENABLED,
         intervalSeconds: config.BILLING_RECONCILE_INTERVAL_SECONDS,

@@ -39,7 +39,9 @@ ADR-003، ADR-007، ADR-008، ADR-010، ADR-016، ADR-017، ADR-022.
 | [src/theme/](src/theme/) | پالت استیکی، توکن میرو-استایل | ۳٫۱ |
 | [src/tools/](src/tools/) | ابزارهای تعاملی بوم | ۳٫۲–۳٫۷ |
 | [src/ui/](src/ui/) | نوار ابزار، پنل‌ها، منوها (RTL) | ۴٫۲–۴٫۴ |
+| [src/export/](src/export/) | PNG/SVG/PDF در مرورگر — زیرمسیرِ جدای `@hamboom/canvas-core/export`، **فقط با `import()`** | M7 فاز ۳ |
 | `dev/` | اپ دموی Vite — دیپلوی نمی‌شود | ۰٫۲ |
+| `dev/templates/` | تعریفِ قالب‌های فارسی با سازنده‌های خودِ پکیج؛ `build:templates` از رویش JSON (`apps/api/templates`) و تصویر (`apps/web`) می‌سازد | M7 فاز ۴ |
 | `test/` | تست دود و یکپارچه | ۰٫۲، ۶٫۱ |
 
 هر پوشه‌ی `src/` یک `README.md` با جزئیات مسئولیت و قواعدش دارد.
@@ -52,6 +54,9 @@ pnpm --filter @hamboom/canvas-core test          # vitest یک‌بار
 pnpm --filter @hamboom/canvas-core test:watch
 pnpm --filter @hamboom/canvas-core test:coverage # پوشش + گیتِ ۶۰٪ (elements/text/sync)
 pnpm --filter @hamboom/canvas-core test:e2e      # Playwright — مرورگرِ واقعی (نیاز: playwright install chromium)
+pnpm --filter @hamboom/canvas-core probe:export  # زمان، حجم، حافظه و P2 ِ خروجی (تنها اجرا شود؛ EXPORT_SIZES=100 برای اجرای کوتاه)
+pnpm templates:build                             # از ریشه: قالب‌ها را در مرورگرِ واقعی می‌چیند و می‌نویسد؛ بعدش `pnpm templates:publish`
+#   ⚠️ در مرورگر، چون اندازه‌ی متنِ فارسی فقط آنجا درست است. `node scripts/build-templates.mjs --check` فقط می‌گوید فایل‌ها کهنه‌اند یا نه
 pnpm --filter @hamboom/canvas-core typecheck
 pnpm --filter @hamboom/canvas-core lint
 ```
@@ -73,6 +78,14 @@ pnpm --filter @hamboom/canvas-core lint
 | گروه‌کردن چند تغییر زیر یک undo | — | همه در **یک** `updateScene({ captureUpdate: "IMMEDIATELY" })` (ADR-026) |
 | **`NEVER`/`EVENTUALLY` خطِ پایه‌ی تاریخچه را جلو می‌برند** | در جریان دو-مرحله‌ای (مثلاً تصویرِ pending→saved)، اگر مرحله‌ی اول `NEVER` باشد و دوم `IMMEDIATELY`، یک undo فقط مرحله‌ی دوم را برمی‌گرداند نه کل ساخت را | **creation** را در مرحله‌ی اول `IMMEDIATELY` بگذار و به‌روزرسانی‌های بعدیِ همان ژست را `NEVER` (گام ۳٫۶) |
 | ★★ **لایه‌ای که از مختصاتِ بوم پروجکت می‌کند نباید property منطقی برای مبدأ داشته باشد** | در سندِ `dir="rtl"`، `inset-inline-start: 0` می‌شود `right: 0` و عنصر به اندازه‌ی `عرضِ لایه − عرضِ عنصر` پرت می‌شود. **`transform` درست است**، پس تستِ واحد سبز می‌مانَد — jsdom **layout ندارد** و فقط رشته‌ی transform را می‌سنجد. سنجیده در M2 گام ۳٫۷: `transform.x = 220` ولی `left`ِ واقعی ۷۷۹٫۴ | روی خودِ **لایه** `direction: ltr` بگذار (استثنای بومِ ADR-016؛ `left`ِ خام را گیتِ Stylelint می‌گیرد) و اگر متنِ فارسی داخلش هست، روی همان متن `direction: rtl` برگردان. الگوی دوم برای مقدارِ **محاسبه‌شده در JS**: `left` را inline در کامپوننت بگذار — همان کاری که `ContextMenu` می‌کند |
+
+### ★★ دو تله‌ی فونت و خروجی (M7 فاز ۳)
+
+- **وزنِ `@font-face` در [fonts.css](src/theme/fonts.css) باید دقیقاً همان عددِ موتور باشد** (`Excalifont`/`Virgil` = ۴۰۰، `Nunito` = ۵۰۰)، نه `100 900`.
+  مرورگر چهره‌های یک خانواده را فقط وقتی با `unicode-range` ترکیب می‌کند که وزن و استایلشان یکی باشد؛ وگرنه یک گروه را برمی‌دارد و گروهِ دیگر به فونتِ سیستم
+  می‌افتد. از M1 تا M7 کلِ فارسیِ بوم با Times New Roman کشیده می‌شد و چون خوانا بود کسی ندید. نگهبان: `e2e/fonts.spec.ts`.
+- **بومِ بیش‌ازحد بزرگ خطا نمی‌دهد، خالی می‌مانَد.** `toBlob` در آن حالت `null` می‌دهد ولی `getImageData` بی‌خطا صفر برمی‌گردانَد (PDFِ سیاه). `holdsPixels` در
+  [export-board.ts](src/export/export-board.ts) پیش از هر کدگذاری همین را می‌آزماید؛ برش ندار.
 
 ## تله‌های تستِ E2E (Playwright — گام ۶٫۱)
 
@@ -126,5 +139,5 @@ Playwright یک Chromiumِ **واقعی** اجرا می‌کند که composite 
 
 ## چیزهایی که اینجا انجام نمی‌شوند
 
-اتصال به سرور، Yjs، احراز هویت، ذخیره‌سازی، متن کامنت‌ها، گالری قالب،
-export سمت سرور، داشبورد. فهرست کامل در انتهای [TODO.md](../../TODO.md).
+اتصال به سرور، Yjs، احراز هویت، ذخیره‌سازی، کامنت (فقط دکمه‌ی ابزارش و رویدادِ `comments-changed` این‌جاست، بقیه در `apps/web`)، گالری قالب (فقط **تعریفِ** قالب‌ها در `dev/templates/` است)،
+export سمت سرور (خروجی فقط در مرورگر است، [ADR-072](../../ARCHITECTURE_DECISIONS.md#adr-072))، داشبورد. فهرست کامل در انتهای [TODO.md](../../TODO.md).

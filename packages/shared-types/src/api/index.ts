@@ -5,7 +5,7 @@
  * `Plan`/`Subscription`/`Invoice` + primitiveِ `rial` (M4،
  * [ADR-054](../../../../ARCHITECTURE_DECISIONS.md#adr-054)).
  *
- * ⚠️ سه چیز عمداً هنوز نیستند: `Template`/`Comment` (فاز ۱۰ی M3، به تعویق) · `Coupon`
+ * ⚠️ سه چیز عمداً هنوز نیستند: `Comment` (M7 فاز ۶) · `Coupon`
  * (M4-D2b) · و **فیلدهای مالیِ `Team`** — که مصرف‌کننده‌شان هست ولی **منبعِ داده‌شان نیست**
  * تا seedِ پلن‌ها در فاز ۴ی M4 بیاید؛ پس گام ۲٫۴ به فاز ۵ موکول شد.
  */
@@ -33,6 +33,15 @@ export type { TeamMember, Team } from "./team.ts";
 
 export { board, boardSummary, boardMember } from "./board.ts";
 export type { Board, BoardSummary, BoardMember } from "./board.ts";
+
+export { template, templateCategories, templateCategory } from "./template.ts";
+export type { Template, TemplateCategory } from "./template.ts";
+
+export { boardVersion, boardVersionKinds, boardVersionKind } from "./board-version.ts";
+export type { BoardVersion, BoardVersionKind } from "./board-version.ts";
+
+export { commentAnchor, comment, commentThread, mention } from "./comment.ts";
+export type { CommentAnchor, Comment, CommentThread, Mention } from "./comment.ts";
 
 export { folder } from "./folder.ts";
 export type { Folder } from "./folder.ts";
@@ -121,6 +130,7 @@ export {
   // کارت‌به‌کارت (ADR-070)
   adminTransferView,
   transferApproveRequest,
+  transferRejectRequest,
 } from "./admin.ts";
 export type {
   AdminMe,
@@ -158,6 +168,7 @@ export type {
   AdminFeatureFlag,
   AdminTransferView,
   TransferApproveRequest,
+  TransferRejectRequest,
 } from "./admin.ts";
 
 export { rtTokenClaims } from "./rt-token.ts";
@@ -177,11 +188,15 @@ export {
   createFolderBody,
   patchFolderBody,
   createBoardBody,
+  createBoardVersionBody,
   patchBoardBody,
   putAccessBody,
   resolveLinkBody,
   addBoardMemberBody,
   patchBoardMemberRoleBody,
+  createCommentThreadBody,
+  commentTextBody,
+  readMentionsBody,
   checkoutBody,
   zarinpalCallbackQuery,
 } from "./requests.ts";
@@ -196,11 +211,15 @@ export type {
   CreateFolderBody,
   PatchFolderBody,
   CreateBoardBody,
+  CreateBoardVersionBody,
   PatchBoardBody,
   PutAccessBody,
   ResolveLinkBody,
   AddBoardMemberBody,
   PatchBoardMemberRoleBody,
+  CreateCommentThreadBody,
+  CommentTextBody,
+  ReadMentionsBody,
   CheckoutBody,
   ZarinpalCallbackQuery,
 } from "./requests.ts";

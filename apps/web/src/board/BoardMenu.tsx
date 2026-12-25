@@ -6,9 +6,13 @@ import type { ReactNode } from "react";
  * - **نمایش (محلی، با همتاها هم‌گام نمی‌شود — مثلِ منوی View میرو):** شبکه (`gridModeEnabled`)،
  *   چسبیدن/هم‌ترازی (`objectsSnapModeEnabled`)، مکان‌نمای همکاران (گیتِ رندرِ `PeerCursors`).
  * - **ویرایش (ویرایشگر+):** واگرد/ازنو روی همان `UndoScope`ِ Yjs که `Ctrl+Z` می‌زند (ADR-035).
+ * - **اشتراک‌گذاری (فقط مالک):** حالتِ دسترسی، لینک و افزودنِ هم‌تیمی (M7 فاز ۶، [`SharePanel`](./SharePanel.tsx)).
+ * - **خروجی (همه‌ی نقش‌ها):** پنلِ PNG/SVG/PDF را باز می‌کند (M7 فاز ۳، [`ExportPanel`](./ExportPanel.tsx)).
+ * - **کامنت‌های حل‌شده (نمایش):** سنجاقِ گفت‌وگوهای بسته را هم نشان می‌دهد (M7 فاز ۶). خودِ کامنت ابزارِ نوار است، نه آیتمِ منو.
+ * - **تاریخچه (ویرایشگر+):** نسخه‌ها، پیش‌نمایش و بازگردانی (M7 فاز ۵، [`VersionsPanel`](./VersionsPanel.tsx)).
  * - **بورد:** تغییرِ نام (`PATCH /boards/:id`، ویرایشگر+) و حذف به سطلِ بازیافت (`DELETE /boards/:id`، فقط owner).
  *
- * ⛔ خروجی/تاریخچه/قالب/کامنت (فاز ۱۰) و تکثیر (متادیتاییِ بی‌محتوا) عمداً نیستند — نه حتی «به‌زودی».
+ * تکثیر و قالب مالِ داشبوردند (`BoardCardMenu` و `NewBoardDialog`)، چون هر دو بوردِ **دیگری** می‌سازند.
  *
  * استایل از `.card-menu`ِ موجود reuse می‌شود (ADR-024)، مثلِ `BoardCardMenu`.
  */
@@ -18,13 +22,18 @@ export interface BoardMenuProps {
   showGrid: boolean;
   snapEnabled: boolean;
   showPeerCursors: boolean;
+  showResolved: boolean;
   onToggleGrid: () => void;
   onToggleSnap: () => void;
   onToggleCursors: () => void;
+  onToggleResolved: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onRename: () => void;
   onDelete: () => void;
+  onShare: () => void;
+  onExport: () => void;
+  onHistory: () => void;
   onClose: () => void;
 }
 
@@ -34,13 +43,18 @@ export function BoardMenu({
   showGrid,
   snapEnabled,
   showPeerCursors,
+  showResolved,
   onToggleGrid,
   onToggleSnap,
   onToggleCursors,
+  onToggleResolved,
   onUndo,
   onRedo,
   onRename,
   onDelete,
+  onShare,
+  onExport,
+  onHistory,
   onClose,
 }: BoardMenuProps) {
   return (
@@ -57,6 +71,9 @@ export function BoardMenu({
         </ToggleItem>
         <ToggleItem checked={showPeerCursors} onClick={onToggleCursors}>
           مکان‌نمای همکاران
+        </ToggleItem>
+        <ToggleItem checked={showResolved} onClick={onToggleResolved}>
+          کامنت‌های حل‌شده
         </ToggleItem>
 
         {canEdit && (
@@ -88,7 +105,53 @@ export function BoardMenu({
           </>
         )}
 
-        {(canEdit || isOwner) && <div className="card-menu__divider" />}
+        <div className="card-menu__divider" />
+        {isOwner && (
+          <button
+            type="button"
+            role="menuitem"
+            className="card-menu__item board-menu__item"
+            onClick={() => {
+              onClose();
+              onShare();
+            }}
+          >
+            <span className="board-menu__icon" aria-hidden="true">
+              ↗
+            </span>
+            اشتراک‌گذاری…
+          </button>
+        )}
+        <button
+          type="button"
+          role="menuitem"
+          className="card-menu__item board-menu__item"
+          onClick={() => {
+            onClose();
+            onExport();
+          }}
+        >
+          <span className="board-menu__icon" aria-hidden="true">
+            ⤓
+          </span>
+          خروجی…
+        </button>
+        {canEdit && (
+          <button
+            type="button"
+            role="menuitem"
+            className="card-menu__item board-menu__item"
+            onClick={() => {
+              onClose();
+              onHistory();
+            }}
+          >
+            <span className="board-menu__icon" aria-hidden="true">
+              ⟲
+            </span>
+            تاریخچه…
+          </button>
+        )}
         {canEdit && (
           <button
             type="button"

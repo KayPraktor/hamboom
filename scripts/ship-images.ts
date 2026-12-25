@@ -88,17 +88,22 @@ function tagsFor(tag: string): string[] {
   return IMAGES.map((name) => `hamboom/${name}:${tag}`);
 }
 
-/** شناسه‌ی محتوایی هر تگ — مبنای مقایسه‌ی مبدأ و مقصد. */
+/**
+ * شناسه‌ی محتوایی هر تگ — مبنای مقایسه‌ی مبدأ و مقصد.
+ *
+ * ⚠️ بدونِ `-f "{{.Id}}"`: `ssh`ِ خودِ Git Bash آکولادها را در راه می‌خورَد و مقصد `.Id` برمی‌گردانَد، یعنی انتقالِ سالم
+ * «ناهم‌خوان» دیده می‌شود (M7 گام ۷٫۲؛ با `ssh`ِ ویندوز پیش نمی‌آید). JSONِ کامل هیچ نویسه‌ی خاصی در دستور ندارد.
+ */
 async function imageIds(
   tags: string[],
   remote: string | null,
 ): Promise<Record<string, string | null>> {
   const ids: Record<string, string | null> = {};
   for (const tag of tags) {
-    const args = ["image", "inspect", "-f", "{{.Id}}", tag];
+    const args = ["image", "inspect", tag];
     const result =
       remote === null ? await run("docker", args) : await run("ssh", [remote, "docker", ...args]);
-    ids[tag] = result.code === 0 ? result.stdout.trim() : null;
+    ids[tag] = result.code === 0 ? (JSON.parse(result.stdout) as { Id: string }[])[0]!.Id : null;
   }
   return ids;
 }
@@ -150,13 +155,16 @@ export async function loadAndVerify(
   const mismatched = tags.filter(
     (t) => targetIds[t] !== null && sourceIds[t] !== null && targetIds[t] !== sourceIds[t],
   );
+  // ⚠️ «ناهم‌خوانی پیدا نشد» وقتی هیچ ایمیجی نرسیده باشد هم درست است، ولی چیزی را ثابت نمی‌کند.
+  const nothingArrived = missing.length === tags.length;
   checks.push({
     name: "شناسه‌ی هر ایمیج در مقصد با مبدأ یکی است",
-    ok: mismatched.length === 0,
-    detail:
-      mismatched.length === 0
+    ok: mismatched.length === 0 && !nothingArrived,
+    detail: nothingArrived
+      ? "هیچ ایمیجی در مقصد نیست که مقایسه شود"
+      : mismatched.length === 0
         ? "همان بایت‌ها رسیدند، نه یک ایمیجِ هم‌نامِ قدیمی"
-        : `ناهم‌خوان: ${mismatched.join(" · ")}`,
+        : `ناهم‌خوان: ${mismatched.map((t) => `${t} (${String(sourceIds[t]).slice(0, 19)} ⇐ ${String(targetIds[t]).slice(0, 19)})`).join(" · ")}`,
   });
 
   return checks;
@@ -185,7 +193,7 @@ async function buildImages(tag: string): Promise<void> {
 }
 
 /**
- * ★★ خودآزمون — سه سناریو، و برای هر شکست **کدام چک باید بگیردش**.
+ * ★★ خودآزمون — چهار سناریو، و برای هر شکست **کدام چک باید بگیردش**.
  *
  * ⚠️ صرفِ «قرمز شد» کافی نیست. اگر آرشیوِ ناقص به‌خاطرِ کدِ خروجِ `docker load` قرمز شود،
  * چکِ «هر سه تگ حاضرند» هنوز اثبات نشده — همان اشتباهی که فاز ۴ در گیتِ ایمیج گرفت.
@@ -276,6 +284,23 @@ async function selfTest(tag: string): Promise<void> {
       });
     }
 
+    // ── ۴: ★★ مقصدی که جواب نمی‌دهد ⇒ **هیچ** چکی سبز نمی‌شود ───────────
+    //
+    // نامی که طبقِ RFC 2606 هرگز به جایی نمی‌رسد. تا M7 چکِ «شناسه‌ها یکی‌اند» این‌جا سبز بود و می‌نوشت «همان بایت‌ها
+    // رسیدند»، در حالی که هیچ بایتی نرسیده بود (در تمرینِ ۷٫۵ واقعاً دیده شد).
+    {
+      const checks = await loadAndVerify(intact, tags, sourceIds, "hamboom-self-test.invalid");
+      const greens = checks.filter((c) => c.ok);
+      results.push({
+        name: "★★ مقصدِ بی‌پاسخ ⇒ هر سه چک قرمز، از جمله «شناسه‌ها یکی‌اند»",
+        ok: greens.length === 0,
+        detail:
+          greens.length === 0
+            ? "چکی که چیزی برای مقایسه ندارد سبز نمی‌شود"
+            : `سبزِ دروغین: ${greens.map((g) => g.name).join(" · ")}`,
+      });
+    }
+
     console.log("\n── خودآزمونِ انتقالِ ایمیج ──");
     for (const r of results) console.log(`${r.ok ? "✔" : "✖"} ${r.name}\n    ${r.detail}`);
     const reds = results.filter((r) => !r.ok);
@@ -283,7 +308,7 @@ async function selfTest(tag: string): Promise<void> {
       console.error(`\n✖ خودآزمون شکست: ${String(reds.length)} سناریو — این گیت قابلِ اتکا نیست.`);
       process.exit(1);
     }
-    console.log("\n✔ هر دو شکستِ عمدی را چکِ **درست** گرفت، و آرشیوِ سالم سبز مانْد.");
+    console.log("\n✔ هر سه شکستِ عمدی را چکِ **درست** گرفت، و آرشیوِ سالم سبز مانْد.");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

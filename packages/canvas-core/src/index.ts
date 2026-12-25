@@ -17,6 +17,7 @@
  * | `theme/`   | پالت استیکی و توکن‌های ظاهری میرو-استایل    | ۳٫۱   |
  * | `tools/`   | ابزارهای بوم (استیکی، کانکتور، قلم، ...)   | ۳٫۲–۳٫۷ |
  * | `ui/`      | نوار ابزار، پنل‌ها، منوی راست‌کلیک (RTL)    | ۴٫۲–۴٫۴ |
+ * | `export/`  | PNG/SVG/PDF — زیرمسیرِ جدا، فقط با `import()` | M7 ۳٫۱ |
  *
  * @see ../../../TODO.md
  * @see ../../../ARCHITECTURE_DECISIONS.md
@@ -26,7 +27,7 @@
  * بازصادرات کنترل‌شده از موتور بالادست.
  *
  * قاعده: هیچ کد هم‌بومی نباید مستقیماً از `@excalidraw/excalidraw` import کند
- * (به‌جز `engine/` و `elements/mapping.ts`). هرچه از موتور لازم است، از همین‌جا
+ * (به‌جز `engine/`، `export/` و `elements/mapping.ts`). هرچه از موتور لازم است، از همین‌جا
  * عبور می‌کند — تا اگر روزی به پله‌ی fork رفتیم، سطح تماس یک فایل باشد.
  */
 export { FONT_FAMILY, convertToExcalidrawElements } from "@excalidraw/excalidraw";
@@ -46,6 +47,8 @@ export {
   resetCanvasTextDirectionInvocations,
 } from "./engine/canvas-direction";
 export { guardEditorDirection } from "./engine/editor-direction";
+// برای لایه‌هایی که خودِ اپ روی بوم می‌سازد (سنجاقِ کامنت، M7 فاز ۶)؛ جهتِ برعکسش `sceneToOverlayPixel` است.
+export { viewportCoordsToSceneCoords } from "./engine/coords";
 export { commitGesture, commitSystemUpdate } from "./engine/scene-commit";
 export type { CommitOptions } from "./engine/scene-commit";
 

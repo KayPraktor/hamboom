@@ -9,7 +9,9 @@ import { TransferPage } from "./billing/TransferPage.tsx";
 import { PricingPage } from "./billing/PricingPage.tsx";
 import { TeamBillingPage } from "./billing/TeamBillingPage.tsx";
 import { BoardPage } from "./board/BoardPage.tsx";
+import { SharedLinkPage } from "./board/SharedLinkPage.tsx";
 import { DashboardPage } from "./dashboard/DashboardPage.tsx";
+import { InboxPage } from "./mentions/InboxPage.tsx";
 import { IndexRedirect } from "./routes/IndexRedirect.tsx";
 import { RootLayout } from "./routes/RootLayout.tsx";
 import { InviteAcceptPage } from "./team/InviteAcceptPage.tsx";
@@ -122,18 +124,44 @@ const transferRoute = createRoute({
   ),
 });
 
+/** دعوتِ تیم، `/invite#<توکن>`. */
 const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/invite/$token",
+  path: "/invite",
   component: InviteAcceptPage,
 });
 
 const boardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/b/$boardId",
+  // ★ گفت‌وگوی باز در نشانی است تا «منشن‌های من» به همان برسد و رفرش نبندَدش.
+  validateSearch: (search: Record<string, unknown>): { thread?: string } =>
+    typeof search.thread === "string" ? { thread: search.thread } : {},
+  component: () => (
+    <RequireAuth returnHere>
+      <BoardPage />
+    </RequireAuth>
+  ),
+});
+
+/** لینکِ اشتراک، `/s#<توکن>`. */
+const sharedLinkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/s",
+  component: () => (
+    <RequireAuth returnHere>
+      <SharedLinkPage />
+    </RequireAuth>
+  ),
+});
+
+/** «منشن‌های من». ⚠️ نه `/mentions` و نه `/me…`: دومی پیشوندِ api است و پروکسی می‌شود. */
+const inboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inbox",
   component: () => (
     <RequireAuth>
-      <BoardPage />
+      <InboxPage />
     </RequireAuth>
   ),
 });
@@ -261,6 +289,8 @@ const routeTree = rootRoute.addChildren([
   teamRoute,
   inviteRoute,
   boardRoute,
+  sharedLinkRoute,
+  inboxRoute,
   pricingRoute,
   teamBillingRoute,
   paymentResultRoute,

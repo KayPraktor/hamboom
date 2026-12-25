@@ -323,12 +323,7 @@ export function registerBillingRoutes(app: FastifyInstance, deps: BillingRouteDe
     return { subscription: toSubscription(rows[0]!) };
   });
 
-  // ── صفحه‌ی ساختگیِ پرداخت (فقط توسعه) ────────────────────────────────
-  //
-  // ★ P3: `docker compose up && pnpm dev` باید کافی باشد. این صفحه جای درگاهِ واقعی را
-  //   می‌گیرد تا کلِ جریان بدونِ اینترنت قابلِ اجرا باشد. در production ثبت **نمی‌شود**.
-  if (deps.appEnv !== "production") {
-    // ── ★★ کارت‌به‌کارت/شبا (ADR-070) ──────────────────────────────────
+  // ── ★★ کارت‌به‌کارت/شبا (ADR-070) ──────────────────────────────────
   //
   // ⊕ مسیر با **authority** کلید می‌خورد نه `paymentId`: همان توکنی است که `createPayment`
   //   ساخته و `redirectUrl` به آن اشاره می‌کند، و ۳۲ رقمِ تصادفیِ Web Crypto است.
@@ -437,7 +432,12 @@ export function registerBillingRoutes(app: FastifyInstance, deps: BillingRouteDe
     },
   );
 
-  app.get("/billing/mock/pay/:authority", async (req, reply) => {
+  // ── صفحه‌ی ساختگیِ پرداخت (فقط توسعه) ────────────────────────────────
+  //
+  // ★ P3: `docker compose up && pnpm dev` باید کافی باشد. این صفحه جای درگاهِ واقعی را
+  //   می‌گیرد تا کلِ جریان بدونِ اینترنت قابلِ اجرا باشد. در production ثبت **نمی‌شود**.
+  if (deps.appEnv !== "production") {
+    app.get("/billing/mock/pay/:authority", async (req, reply) => {
       const { authority } = req.params as { authority: string };
       // ⚠️ `:authority` متنِ دلخواهِ کاربر است ⇒ باید escape شود، وگرنه XSSِ بازتابی روی
       //    سرورِ dev که کوکیِ نشستِ واقعی دارد.

@@ -65,7 +65,7 @@ function maxRole(roles: readonly BoardRole[]): BoardRole | null {
  * ★ **گیتینگِ `access_mode` (OD-1):**
  * - مسیرِ **تیم** فقط وقتی `access_mode='team'` است فعال می‌شود — بوردِ `private` عضویتِ تیم را
  *   نادیده می‌گیرد (فقط مالک + `board_members` + staff).
- * - مسیرِ **لینک** فقط در `link_view`/`link_edit` و با توکنِ معتبر.
+ * - مسیرِ **لینک** فقط در `link_view`/`link_comment`/`link_edit` و با توکنِ معتبر.
  * - مالکِ بورد، `board_members`، و staff **همیشه** (مستقل از `access_mode`) — staff فقط `viewer`.
  * - ★ معلق ⇒ `null`، **پیش از** هر منبع؛ حتی مالک/staffِ معلق هم هیچ دسترسی ندارد.
  */
@@ -90,6 +90,7 @@ export function effectiveBoardRole(input: BoardAccessInput): BoardRole | null {
   // مسیرِ لینک — فقط حالت‌های لینک، با توکنِ معتبر.
   if (input.hasValidLink) {
     if (input.accessMode === "link_view") candidates.push("viewer");
+    else if (input.accessMode === "link_comment") candidates.push("commenter");
     else if (input.accessMode === "link_edit") candidates.push("editor");
   }
 

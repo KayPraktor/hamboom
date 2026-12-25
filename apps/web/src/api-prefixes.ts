@@ -37,6 +37,9 @@ export const API_PREFIXES: readonly string[] = [
   "/teams",
   "/folders",
   "/boards",
+  "/templates",
+  "/threads",
+  "/comments",
   "/invites",
   // ★ `POST /public/boards/resolve` — resolveِ مهمانِ لینک (`sdk.links.resolve`).
   //   تا M5 گام ۲٫۳ جا افتاده بود؛ در dev یعنی `index.html` به‌جای JSON.

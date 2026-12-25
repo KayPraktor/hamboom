@@ -130,6 +130,18 @@ describe("★★ معیارِ پذیرش — استروکِ ۲۰۰نقطه‌ا�
     expect(canvasB.peers()[0]!.ephemeral).toBeNull();
   });
 
+  it("★ خبرِ «کامنت‌ها عوض شد» به همتا می‌رسد، و هر بار شیءِ **تازه** است", async () => {
+    const { outA, canvasB } = await twoClients();
+
+    outA.emitEphemeral({ kind: "comments-changed" });
+    const first = canvasB.peers()[0]!.ephemeral;
+    expect(first).toEqual({ kind: "comments-changed" });
+
+    // گیرنده دو خبرِ پشتِ‌سرهم را با همین تفاوت از هم تشخیص می‌دهد (متنِ هر دو یکی است).
+    outA.emitEphemeral({ kind: "comments-changed" });
+    expect(canvasB.peers()[0]!.ephemeral).not.toBe(first);
+  });
+
   it("ephemeral روی کانالِ `HB_EPHEMERAL` می‌رود، نه `AWARENESS`", async () => {
     const hub = new LocalTransportHub();
     const tap = wiretap(hub);

@@ -23,6 +23,7 @@
 | POST | `/auth/otp/request` | عمومی | ارسالِ OTP (ضدِ enumeration، rate-limit) |
 | POST | `/auth/otp/verify` | عمومی | تاییدِ OTP → accessToken + کوکیِ refresh |
 | POST | `/auth/refresh` | عمومی | چرخشِ refresh (کوکیِ HttpOnly؛ reuse → سوزاندنِ خانواده) |
+| POST | `/auth/logout` | عمومی | خروج: نشستِ همین مرورگر در سرور بسته می‌شود (دستگاه‌های دیگر نه) |
 
 ## me
 
@@ -57,14 +58,18 @@
 
 | متد | مسیر | احراز | توضیح |
 |---|---|---|---|
+| GET | `/templates` | عمومی | فهرستِ قالب‌های آماده (عمومی) |
 | GET | `/boards` | 🔒 bearer | لیست/جستجوی pg_trgm/فولدر/favorite |
-| POST | `/boards` | 🔒 bearer | ساختِ بورد (تک‌ردیفی، created_by) |
+| POST | `/boards` | 🔒 bearer | ساختِ بورد؛ با `templateId` از یک قالب |
 | GET | `/boards/{id}` | 🔒 bearer | متادیتای بورد + myRole |
 | PATCH | `/boards/{id}` | 🔒 bearer | ویرایشِ بورد (editor+) |
 | DELETE | `/boards/{id}` | 🔒 bearer | حذفِ نرم (owner) |
 | GET | `/boards/{id}/snapshot` | 🔒 bearer | snapshotِ بوت (octet-stream؛ ۲۰۴ اگر نباشد) |
+| GET | `/boards/{id}/versions` | 🔒 bearer | تاریخچه‌ی نسخه، تازه‌ترین اول (editor+): `{ versions: BoardVersion[] }` |
+| POST | `/boards/{id}/versions` | 🔒 bearer | ثبتِ وضعِ فعلی به‌عنوانِ نسخه (editor+؛ حداکثر ۱۰۰ نسخه‌ی کاربرساخته برای هر بورد) |
+| GET | `/boards/{id}/versions/{versionId}/snapshot` | 🔒 bearer | بایت‌های یک نسخه (editor+؛ octet-stream) |
 | POST | `/boards/{id}/restore` | 🔒 bearer | بازیابیِ بوردِ حذف‌شده (owner) |
-| POST | `/boards/{id}/duplicate` | 🔒 bearer | تکثیرِ متادیتا (editor+) |
+| POST | `/boards/{id}/duplicate` | 🔒 bearer | تکثیرِ کاملِ بورد در همان تیم (editor+) |
 | POST | `/boards/{id}/favorite` | 🔒 bearer | نشان‌کردن (viewer+) |
 | DELETE | `/boards/{id}/favorite` | 🔒 bearer | برداشتنِ نشان |
 | GET | `/boards/{id}/rt-token` | 🔒 bearer | ★ rt-tokenِ ۶۰ثانیه‌ایِ WS (پورتِ ۴) |
@@ -79,6 +84,21 @@
 | POST | `/boards/{id}/members` | 🔒 bearer | افزودنِ عضوِ مستقیم (owner) |
 | PATCH | `/boards/{id}/members/{userId}` | 🔒 bearer | تغییرِ نقشِ عضوِ مستقیم (owner) |
 | DELETE | `/boards/{id}/members/{userId}` | 🔒 bearer | حذفِ عضوِ مستقیم (owner) |
+
+## comments
+
+| متد | مسیر | احراز | توضیح |
+|---|---|---|---|
+| GET | `/boards/{id}/threads` | 🔒 bearer | همه‌ی گفت‌وگوهای بورد با پیام‌هایشان، قدیمی‌ترین اول (viewer+) |
+| POST | `/boards/{id}/threads` | 🔒 bearer | گفت‌وگوی تازه با اولین پیامش (commenter+؛ حداکثر ۵۰۰۰ پیام برای هر بورد) |
+| GET | `/boards/{id}/mentionable` | 🔒 bearer | کسانی که می‌شود منشن کرد (commenter+) |
+| POST | `/threads/{threadId}/comments` | 🔒 bearer | پاسخ (commenter+)؛ روی گفت‌وگوی حل‌شده ۴۰۹ |
+| POST | `/threads/{threadId}/resolve` | 🔒 bearer | حل‌شده (commenter+) |
+| POST | `/threads/{threadId}/unresolve` | 🔒 bearer | بازکردنِ دوباره (commenter+) |
+| PATCH | `/comments/{commentId}` | 🔒 bearer | ویرایشِ متن (فقط نویسنده) |
+| DELETE | `/comments/{commentId}` | 🔒 bearer | حذفِ پیام (نویسنده یا مالکِ بورد)؛ آخرین پیام گفت‌وگو را هم می‌بَرد |
+| GET | `/me/mentions` | 🔒 bearer | ۵۰ منشنِ آخرِ من و شمارِ خوانده‌نشده‌ها، فقط از بوردهایی که دسترسی دارم |
+| POST | `/me/mentions/read` | 🔒 bearer | خوانده شد: یک گفت‌وگو یا همه |
 
 ## assets
 
@@ -107,5 +127,5 @@
 
 شکلِ کاملِ هر schema در [`docs/openapi.json`](openapi.json) است (تولیدشده از zod با `z.toJSONSchema`):
 
-`ApiError` · `User` · `UserPublic` · `Team` · `TeamMember` · `Board` · `BoardSummary` · `BoardMember` · `Folder` · `RtTokenClaims` · `AssetPresignRequest` · `AssetPresignResponse` · `Paginated` · `OtpRequestBody` · `OtpVerifyBody` · `CreateBoardBody` · `PatchBoardBody` · `CreateTeamBody` · `PatchTeamBody` · `PatchMemberRoleBody` · `CreateInviteBody` · `CreateFolderBody` · `PatchFolderBody` · `PatchMeBody` · `PutAccessBody` · `ResolveLinkBody` · `AddBoardMemberBody` · `PatchBoardMemberRoleBody` · `Plan` · `Subscription` · `Invoice` · `TransferInstructions` · `TransferClaimRequest` · `CheckoutBody`
+`ApiError` · `User` · `UserPublic` · `Team` · `TeamMember` · `Board` · `BoardSummary` · `BoardVersion` · `BoardMember` · `Comment` · `CommentThread` · `Mention` · `Folder` · `Template` · `RtTokenClaims` · `AssetPresignRequest` · `AssetPresignResponse` · `Paginated` · `OtpRequestBody` · `OtpVerifyBody` · `CreateBoardBody` · `CreateBoardVersionBody` · `CreateCommentThreadBody` · `CommentTextBody` · `ReadMentionsBody` · `PatchBoardBody` · `CreateTeamBody` · `PatchTeamBody` · `PatchMemberRoleBody` · `CreateInviteBody` · `CreateFolderBody` · `PatchFolderBody` · `PatchMeBody` · `PutAccessBody` · `ResolveLinkBody` · `AddBoardMemberBody` · `PatchBoardMemberRoleBody` · `Plan` · `Subscription` · `Invoice` · `TransferInstructions` · `TransferClaimRequest` · `CheckoutBody`
 

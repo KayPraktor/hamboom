@@ -1,8 +1,9 @@
-import { Navigate, useNavigate } from "@tanstack/react-router";
+import { Navigate, useRouter } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 
 import { api } from "../api/client.ts";
 import { errorMessage } from "../api/error-message.ts";
+import "./return-to.ts";
 import { useSession } from "./session-context.ts";
 import { SuspendedNotice } from "./SuspendedNotice.tsx";
 import { normalizeCode, normalizePhone } from "./validate.ts";
@@ -15,7 +16,9 @@ import { normalizeCode, normalizePhone } from "./validate.ts";
  * مرجعِ نهایی است** و پیامِ فارسیِ خطایش (§۵) مستقیم نشان داده می‌شود.
  */
 export function LoginPage() {
-  const navigate = useNavigate();
+  const router = useRouter();
+  // یک بار خوانده می‌شود: همین که رفتن به مقصد شروع شود، حالتِ تاریخچه مالِ صفحه‌ی بعدی است و مقصد گم می‌شد.
+  const [returnTo] = useState(() => router.state.location.state.returnTo);
   const { establish, status } = useSession();
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
@@ -54,8 +57,7 @@ export function LoginPage() {
     setBusy(true);
     try {
       await api.auth.verifyOtp({ phone, code: clean });
-      await establish();
-      await navigate({ to: "/dashboard" });
+      await establish(); // نشست که برقرار شد، همین صفحه به مقصد می‌رود (پایین).
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -63,9 +65,10 @@ export function LoginPage() {
     }
   }
 
-  // اگر نشست از قبل برقرار است (مثلاً بازدیدِ مستقیمِ /login)، به داشبورد.
+  // همین حالا وارد شد، یا نشست از قبل برقرار بود (بازدیدِ مستقیمِ /login).
   if (status === "authenticated") {
-    return <Navigate to="/dashboard" />;
+    // `href` بر `to` مقدم است و پارامترها و `#` را هم می‌بَرد؛ `to` را فقط نوعِ کامپوننت می‌خواهد.
+    return <Navigate to="/dashboard" href={returnTo} replace />;
   }
   // ★ M6 ۵٫۲: معلق ⇒ کارت، نه فرمِ ورود (OTPِ بی‌صدا «کد فرستاده شد» می‌گوید و هرگز نمی‌آید).
   if (status === "suspended") return <SuspendedNotice />;

@@ -40,6 +40,7 @@ export interface PurgeCounts {
   boards: number;
   boardUpdates: number;
   boardSnapshots: number;
+  boardVersions: number;
   files: number;
 }
 
@@ -62,6 +63,11 @@ export async function countPurgeable(client: pg.PoolClient, days: number): Promi
        JOIN boards b ON b.id = s.board_id
       WHERE b.deleted_at IS NOT NULL AND b.deleted_at < ${cutoff}`,
   );
+  const versions = await client.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM board_versions v
+       JOIN boards b ON b.id = v.board_id
+      WHERE b.deleted_at IS NOT NULL AND b.deleted_at < ${cutoff}`,
+  );
   // ⚠️ دو منبع: فایل‌هایی که خودشان حذفِ نرم شده‌اند، و فایل‌هایی که با بوردِ رفتنی
   //    CASCADE می‌شوند. با `OR` شمرده می‌شوند تا دوباره‌شماری نشود.
   const files = await client.query<{ n: string }>(
@@ -74,6 +80,7 @@ export async function countPurgeable(client: pg.PoolClient, days: number): Promi
     boards: Number(boards.rows[0]?.n ?? "0"),
     boardUpdates: Number(updates.rows[0]?.n ?? "0"),
     boardSnapshots: Number(snapshots.rows[0]?.n ?? "0"),
+    boardVersions: Number(versions.rows[0]?.n ?? "0"),
     files: Number(files.rows[0]?.n ?? "0"),
   };
 }
@@ -249,6 +256,7 @@ async function main(): Promise<void> {
       console.log(`  بورد           : ${String(counts.boards)}`);
       console.log(`  updateِ بورد    : ${String(counts.boardUpdates)}  (با CASCADE)`);
       console.log(`  snapshotِ بورد  : ${String(counts.boardSnapshots)}  (با CASCADE)`);
+      console.log(`  نسخه‌ی بورد     : ${String(counts.boardVersions)}  (با CASCADE)`);
       console.log(`  فایل           : ${String(counts.files)}  (با CASCADE یا حذفِ نرمِ خودش)`);
 
       if (counts.boards === 0 && counts.files === 0) {

@@ -1,7 +1,7 @@
 /**
  * ★★ خودآزمونِ بازیابیِ Object Storage — M6 فاز ۲٫۳. بدونِ MinIO و بدونِ Postgres.
  *
- * هشت سناریو، و برای هر شکستنِ عمدی **کدام چک** باید بگیردش (درسِ مشقِ M5: «قرمز شد» کافی نیست):
+ * سیزده سناریو، و برای هر شکستنِ عمدی **کدام چک** باید بگیردش (درسِ مشقِ M5: «قرمز شد» کافی نیست):
  *
  * | سناریو | چکِ مسئول | چه چیزی را اثبات می‌کند |
  * |---|---|---|
@@ -13,6 +13,10 @@
  * | ★ بایت‌های درستِ آینه ولی Y.Docِ خراب (sha درست!) | فقط `opens` | integrity سبز و سند بی‌ارزش |
  * | دامنه‌ی خالی | `vacuous` | بازیابیِ «هیچ» |
  * | ★★ آینه‌ی ناتهی، کاتالوگِ **تهی** | `catalog` + `opens` | «از دیتابیسِ اشتباه پرسیدیم» — سبزِ پوچی که M6 ۹٫۲ در اجرای واقعیِ RUNBOOK پیدا کرد |
+ * | ★ M7: قالبی که آینه ندیده | `catalog` + `opens` | کلاسِ دومِ بلاب در همان باکت هم کاتالوگ می‌شود |
+ * | ★ M7: قالب با بایتِ خراب | فقط `opens` | قالب state vectorِ ثبت‌شده ندارد؛ خودِ بازشدن سنجه است |
+ * | ★★ M7: آینه snapshot دارد، کاتالوگ فقط **قالب** | `catalog` + `opens` | «دیتابیسِ اشتباه» پشتِ چند ردیفِ قالب پنهان نمی‌شود |
+ * | ★ M7: قالبِ بازشدنی ولی **خالی** | فقط `opens` | `applyUpdate` روی سندِ تهی خطا نمی‌دهد ⇒ «باز شد» به‌تنهایی سبزِ پوچ است |
  */
 import { createHash } from "node:crypto";
 
@@ -20,7 +24,8 @@ import { createMemoryObjectStore, type ObjectStore } from "@hamboom/storage";
 import * as Y from "yjs";
 
 import { mirrorKeyOf, type MirrorEntry, type StorageManifest } from "./backup-run.ts";
-import { restoreAndVerify, type SnapshotRow, type StorageCheckId } from "./restore-storage-core.ts";
+import type { CatalogRow } from "./blob-catalog.ts";
+import { restoreAndVerify, type StorageCheckId } from "./restore-storage-core.ts";
 
 const BUCKET = "hamboom-snapshots";
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
@@ -28,7 +33,7 @@ const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("he
 interface World {
   backups: ObjectStore;
   manifest: StorageManifest;
-  snapshots: SnapshotRow[];
+  snapshots: CatalogRow[];
   bytes: Record<string, Uint8Array>;
 }
 
@@ -61,7 +66,7 @@ async function world(): Promise<World> {
     takenAt: "2026-09-12T00:00:00Z",
     buckets: { [BUCKET]: entries },
   };
-  const snapshots: SnapshotRow[] = [
+  const snapshots: CatalogRow[] = [
     {
       storageKey: "board-a/000000000010.ybin",
       byteSize: s1.bytes.byteLength,
@@ -197,6 +202,48 @@ export async function runSelfTest(): Promise<void> {
     record(
       "★★ آینه snapshot دارد ولی دیتابیسِ کاتالوگ هیچ ردیفی نمی‌شناسد ⇒ `catalog` و `opens` قرمز (نه سبزِ پوچ)",
       await run(w),
+      ["catalog", "opens"],
+    );
+  }
+
+  // ۹–۱۱) ★ M7 ۴٫۱: قالب‌ها در همان باکت‌اند و ردیفشان نه اندازه دارد نه state vector.
+  {
+    const withTemplate = async (bytes: Uint8Array | null): Promise<World> => {
+      const w = await world();
+      const key = "templates/kanban/0123456789abcdef.ybin";
+      w.snapshots.push({ storageKey: key, byteSize: null, stateVector: null });
+      if (bytes === null) return w;
+      await w.backups.putObject(mirrorKeyOf(BUCKET, key), bytes);
+      w.manifest.buckets[BUCKET]!.push({ key, size: bytes.byteLength, sha256: sha(bytes) });
+      return w;
+    };
+    record(
+      "قالبِ سالم کنارِ snapshotها ⇒ هر شش چک **سبز**",
+      await run(await withTemplate(realSnapshot("t").bytes)),
+      [],
+    );
+    record(
+      "★ قالبی که دیتابیس می‌شناسد و آینه ندیده ⇒ `catalog` و `opens` قرمز",
+      await run(await withTemplate(null)),
+      ["catalog", "opens"],
+    );
+    record(
+      "★ قالب با بایتِ خراب ⇒ **فقط** `opens` قرمز",
+      await run(await withTemplate(new Uint8Array(200).map((_, i) => (i * 13 + 5) & 0xff))),
+      ["opens"],
+    );
+    const empty = new Y.Doc();
+    record(
+      "★ قالبی که باز می‌شود ولی هیچ عنصری ندارد ⇒ **فقط** `opens` قرمز",
+      await run(await withTemplate(Y.encodeStateAsUpdate(empty))),
+      ["opens"],
+    );
+    empty.destroy();
+    const wrongDatabase = await withTemplate(realSnapshot("t").bytes);
+    wrongDatabase.snapshots = wrongDatabase.snapshots.filter((r) => r.stateVector === null);
+    record(
+      "★★ آینه snapshot دارد ولی کاتالوگ فقط قالب می‌شناسد ⇒ `catalog` و `opens` قرمز",
+      await run(wrongDatabase),
       ["catalog", "opens"],
     );
   }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import type { BoardAccessMode } from "@hamboom/shared-types";
+import type { BoardAccessMode, BoardRole } from "@hamboom/shared-types";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import type pg from "pg";
 
@@ -21,6 +21,13 @@ export interface BoardAccessRouteDeps {
   pool: pg.Pool;
   requireAuth: preHandlerHookHandler;
 }
+
+/** حالت‌هایی که با لینک باز می‌شوند، و نقشی که به مهمان می‌دهند. نقشِ واقعی همیشه با `effectiveBoardRole` است. */
+const LINK_ROLES: Partial<Record<BoardAccessMode, BoardRole>> = {
+  link_view: "viewer",
+  link_comment: "commenter",
+  link_edit: "editor",
+};
 
 const sha256hex = (s: string): string => createHash("sha256").update(s).digest("hex");
 
@@ -61,7 +68,7 @@ export function registerBoardAccessRoutes(app: FastifyInstance, deps: BoardAcces
       "SELECT link_token_hash FROM boards WHERE id = $1",
       [id],
     );
-    const isLinkMode = accessMode === "link_view" || accessMode === "link_edit";
+    const isLinkMode = LINK_ROLES[accessMode] !== undefined;
     let linkToken: string | undefined;
     let newHash: string | null = cur.rows[0]?.link_token_hash ?? null;
 
@@ -94,14 +101,15 @@ export function registerBoardAccessRoutes(app: FastifyInstance, deps: BoardAcces
     const { linkToken } = parseBody(resolveLinkBody, req.body);
     const hash = sha256hex(linkToken);
 
-    const { rows } = await deps.pool.query<{ id: string; access_mode: string }>(
-      `SELECT id, access_mode FROM boards
-        WHERE link_token_hash = $1 AND deleted_at IS NULL
-          AND access_mode IN ('link_view', 'link_edit')`,
+    const { rows } = await deps.pool.query<{ id: string; access_mode: BoardAccessMode }>(
+      "SELECT id, access_mode FROM boards WHERE link_token_hash = $1 AND deleted_at IS NULL",
       [hash],
     );
-    if (rows.length === 0) throw new HttpError(404, "NOT_FOUND", "لینک نامعتبر یا غیرفعال است.");
-    const board = rows[0]!;
+    const board = rows[0];
+    const role = board === undefined ? undefined : LINK_ROLES[board.access_mode];
+    if (board === undefined || role === undefined) {
+      throw new HttpError(404, "NOT_FOUND", "لینک نامعتبر یا غیرفعال است.");
+    }
 
     // گرنت به توکنِ **فعلی** گره می‌خورد؛ reader همین را با boards.link_token_hash می‌سنجد.
     await deps.pool.query(
@@ -109,7 +117,6 @@ export function registerBoardAccessRoutes(app: FastifyInstance, deps: BoardAcces
        ON CONFLICT (board_id, user_id) DO UPDATE SET link_token_hash = EXCLUDED.link_token_hash, created_at = now()`,
       [board.id, sub, hash],
     );
-    const role = board.access_mode === "link_edit" ? "editor" : "viewer";
     return { boardId: board.id, role };
   });
 

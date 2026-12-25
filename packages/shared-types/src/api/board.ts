@@ -26,7 +26,7 @@ export const board = z.object({
   createdAt: isoDateTime,
   updatedAt: isoDateTime,
   isFavorite: z.boolean(),
-  templateId: uuid.nullable(), // در M3 همیشه null (قالب‌ها فاز ۱۰)
+  templateId: uuid.nullable(), // قالبی که بورد از آن ساخته شده
 });
 export type Board = z.infer<typeof board>;
 

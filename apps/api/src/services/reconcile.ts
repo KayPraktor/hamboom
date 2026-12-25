@@ -70,6 +70,12 @@ export interface ReconcileReport {
   adopted: number;
   /** اشتراک‌هایی که دوره‌شان تمام شد و بسته شدند. */
   subscriptionsEnded: number;
+  /**
+   * ردیف‌هایی که کاربر رویشان «واریز کردم» زده و منتظرِ چشمِ staff اند (ADR-075 §الف). ★ در `scanned`
+   * **نیستند**: sweep اصلاً سراغشان نمی‌رود. و خطا هم نیستند، وگرنه یک صفِ عادیِ تایید هر نوبت لاگِ خطا
+   * می‌ساخت و `billing:reconcile` با کدِ ۱ تمام می‌شد.
+   */
+  awaitingStaff: number;
   /** خطای هر ردیف — اجرا با یک ردیفِ خراب **متوقف نمی‌شود**. */
   errors: string[];
   decisions: SweepDecision[];
@@ -86,6 +92,7 @@ const emptyReport = (): ReconcileReport => ({
   orphans: 0,
   adopted: 0,
   subscriptionsEnded: 0,
+  awaitingStaff: 0,
   errors: [],
   decisions: [],
 });
@@ -148,6 +155,9 @@ const toSnapshot = (row: PendingRow): PendingPaymentSnapshot => ({
   failureCode: row.failure_code,
 });
 
+/** «کاربر اعلام کرده، staff هنوز ندیده» — یک تعریف برای دو کوئری، تا کنارگذاشته‌ها همان شمرده‌ها باشند. */
+const AWAITING_STAFF = "transfer_claimed_at IS NOT NULL AND transfer_approved_at IS NULL";
+
 export async function runReconcile(
   deps: ReconcileDeps,
   policy: ReconcilePolicy = DEFAULT_RECONCILE_POLICY,
@@ -166,10 +176,16 @@ export async function runReconcile(
   //    به‌جامانده‌ی sandbox بعد از رفتن به production می‌توانستند هر نوبت کلِ دسته را پر کنند و
   //    آشتی‌دهی را **برای همیشه** از دیدنِ پرداخت‌های واقعی بازدارند. حالا اصلاً وارد دسته نمی‌شوند —
   //    ولی **نامرئی هم نمی‌شوند**: شمارششان در `errors` گزارش می‌شود.
+  //
+  // ★★ **ردیفِ ادعاشده هم وارد دسته نمی‌شود** (ADR-075 §الف). جوابِ «پول آمد؟» برای آن ردیف دستِ staff
+  //    است نه درگاه، پس پرسیدنش فقط «نمی‌دانم» می‌گیرد؛ و چون هیچ sweepی نمی‌بنددش، N ردیفِ این‌چنینی
+  //    کلِ دسته را برای همیشه پر می‌کردند. هر کاربرِ واردشده می‌توانست چنین ردیفی بسازد.
+  //    ⊕ شرطِ `transfer_approved_at` عمدی است: ردیفِ تاییدشده‌ای که هنوز `pending` مانده باید نجات پیدا کند.
   const { rows } = await deps.pool.query<PendingRow>(
     `SELECT id, authority, amount_rial, requested_at, failure_code
        FROM payments
       WHERE status = 'pending' AND gateway = $1 AND gateway_mode = $3
+        AND NOT (${AWAITING_STAFF})
       ORDER BY requested_at ASC
       LIMIT $2`,
     [deps.gateway.name, policy.batchSize, deps.gateway.mode],
@@ -188,6 +204,13 @@ export async function runReconcile(
         "با همان حالت اجرا کن یا وضعیتشان را دستی روشن کن.",
     );
   }
+
+  const awaiting = await deps.pool.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM payments
+      WHERE status = 'pending' AND gateway = $1 AND gateway_mode = $2 AND ${AWAITING_STAFF}`,
+    [deps.gateway.name, deps.gateway.mode],
+  );
+  report.awaitingStaff = Number(awaiting.rows[0]?.n ?? 0);
 
   const snapshots = rows.map(toSnapshot);
   const decisions = planSweep(snapshots, {

@@ -242,6 +242,20 @@ export const transferApproveRequest = z.object({
 });
 export type TransferApproveRequest = z.infer<typeof transferApproveRequest>;
 
+/**
+ * بدنه‌ی `POST /admin/payments/:id/reject-claim` — «این واریز در صورت‌حساب نبود»
+ * (ADR-075 §ب؛ تاییدِ مالک ۱۴۰۵/۱۰/۰۳، D12).
+ *
+ * ★★ `claimedRef` همان شماره‌ای است که اپراتور **دید**، نه چیزی که سرور از ردیف بخواند: کاربر می‌تواند
+ * بینِ بازشدنِ صفحه و کلیک شماره‌اش را اصلاح کند. اگر نخواند ⇒ ۴۰۹ `CONFLICT` و ادعای تازه دست نمی‌خورد؛
+ * بدونش شماره‌ی درست بی‌آنکه کسی دیده باشدش پاک می‌شد و پولِ واقعی روی فاکتورِ باطل می‌ماند.
+ */
+export const transferRejectRequest = z.object({
+  claimedRef: z.string().trim().min(1).max(80),
+  reason: z.string().trim().min(3).max(200),
+});
+export type TransferRejectRequest = z.infer<typeof transferRejectRequest>;
+
 /** یک پرداخت در فهرستِ پنل. ⚠️ عمداً بدونِ `cardPanMasked`/payloadها — آن‌ها فقط در جزئیات. */
 export const adminPaymentSummary = z.object({
   id: uuid,
@@ -367,6 +381,11 @@ export const reconcileReport = z.object({
   orphans: nonNegative,
   adopted: nonNegative,
   subscriptionsEnded: nonNegative,
+  /**
+   * ردیف‌هایی که کاربر رویشان «واریز کردم» زده و منتظرِ تایید یا ردِ staff‌اند (ADR-075 §الف).
+   * ★ در `scanned` **نیستند** و خطا هم نیستند: sweep عمداً سراغشان نمی‌رود.
+   */
+  awaitingStaff: nonNegative,
   errors: z.array(z.string()),
 });
 export type ReconcileReport = z.infer<typeof reconcileReport>;

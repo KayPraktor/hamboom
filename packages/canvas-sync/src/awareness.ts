@@ -224,8 +224,13 @@ function toPeerState(
   };
 }
 
-/** سه `kind`ِ [ADR-022](../../../ARCHITECTURE_DECISIONS.md#adr-022). */
-const EPHEMERAL_KINDS: ReadonlySet<string> = new Set(["draw-stroke", "laser", "reaction"]);
+/** سه `kind`ِ [ADR-022](../../../ARCHITECTURE_DECISIONS.md#adr-022)، و خبرِ کامنت از [ADR-074](../../../ARCHITECTURE_DECISIONS.md#adr-074). */
+const EPHEMERAL_KINDS: ReadonlySet<string> = new Set([
+  "draw-stroke",
+  "laser",
+  "reaction",
+  "comments-changed",
+]);
 
 /**
  * ★ **اگر نفهمیدیم، پاکش می‌کنیم.**

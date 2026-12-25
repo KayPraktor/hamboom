@@ -289,6 +289,9 @@ export class YjsSyncAdapter implements CanvasSyncAdapter {
    *
    * ★ قاعده‌ای که ماند: **هر مسیرِ نوشتنِ تازه‌ای که originش `LocalOrigin` نیست،
    * باید بعدش `flushRemote` را صدا بزند.**
+   *
+   * ★★ **و پیش از هر دو، صفِ فرستادن خالی می‌شود.** زمان‌بند تا ۵۰ms (متن: ۱۵۰ms) آخرین تکه‌ی ژست را نگه می‌دارد. اگر
+   * `Ctrl+Z` در همان فاصله برسد، تکه **بعد از** واگرد نوشته می‌شد: بومِ کاربر برمی‌گشت، سند و بومِ همکار نه (M7 گام ۷٫۰).
    */
   get undo(): UndoScope | null {
     const scope = this.undoScope;
@@ -296,10 +299,12 @@ export class YjsSyncAdapter implements CanvasSyncAdapter {
     return {
       ...scope,
       undo: () => {
+        this.scheduler?.flush();
         scope.undo();
         this.flushRemote();
       },
       redo: () => {
+        this.scheduler?.flush();
         scope.redo();
         this.flushRemote();
       },

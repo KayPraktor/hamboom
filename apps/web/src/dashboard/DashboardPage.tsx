@@ -1,13 +1,14 @@
 import { formatJalaliShort } from "@hamboom/i18n";
 import type { BoardSummary } from "@hamboom/shared-types";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { errorMessage } from "../api/error-message.ts";
 import { BoardCardMenu } from "./BoardCardMenu.tsx";
 import type { BoardsFilter } from "./boards-queries.ts";
-import { useBoards, useCreateBoard, useRestoreBoard, useToggleFavorite } from "./boards-queries.ts";
+import { useBoards, useRestoreBoard, useToggleFavorite } from "./boards-queries.ts";
 import { FolderNav } from "./FolderNav.tsx";
+import { NewBoardDialog } from "./NewBoardDialog.tsx";
 import {
   filterForSelection,
   headingForSelection,
@@ -30,7 +31,8 @@ export function DashboardPage() {
   };
 
   const boards = useBoards(filter);
-  const createBoard = useCreateBoard();
+  const [creating, setCreating] = useState(false);
+  const navigate = useNavigate();
 
   return (
     <div className="dashboard-layout">
@@ -52,21 +54,20 @@ export function DashboardPage() {
               <button
                 type="button"
                 className="btn btn--primary"
-                disabled={createBoard.isPending}
-                onClick={() =>
-                  createBoard.mutate(undefined, { onSuccess: () => setSelection({ kind: "all" }) })
-                }
+                aria-haspopup="dialog"
+                onClick={() => setCreating(true)}
               >
-                {createBoard.isPending ? "در حال ساخت…" : "بوردِ جدید"}
+                بوردِ جدید
               </button>
             )}
           </div>
         </div>
 
-        {createBoard.isError && (
-          <p className="field-error" role="alert">
-            {errorMessage(createBoard.error)}
-          </p>
+        {creating && (
+          <NewBoardDialog
+            onClose={() => setCreating(false)}
+            onCreated={(boardId) => void navigate({ to: "/b/$boardId", params: { boardId } })}
+          />
         )}
 
         {boards.isPending ? (

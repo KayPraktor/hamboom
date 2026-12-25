@@ -106,6 +106,8 @@ try {
       `  باطل‌شده: ${report.expired}`,
       `  یتیم (بدونِ authority): ${report.orphans}${report.adopted > 0 ? ` · فرزندخوانده: ${report.adopted}` : ""}`,
       `  اشتراکِ پایان‌یافته: ${report.subscriptionsEnded}`,
+      // ★ در «دیده‌شده» نیستند: sweep سراغشان نمی‌رود (ADR-075) — صفی که فقط آدم خالی‌اش می‌کند.
+      `منتظرِ تایید یا ردِ staff (واریزِ اعلام‌شده): ${report.awaitingStaff}`,
     ].join("\n"),
   );
 

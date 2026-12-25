@@ -233,6 +233,9 @@ export interface ExpireCandidate {
   authority: string | null;
   failure_code: string | null;
   requested_at: Date;
+  /** کارت‌به‌کارت (ADR-070)؛ روی بقیه‌ی درگاه‌ها هر دو همیشه `null`اند. */
+  transfer_claimed_at: Date | null;
+  transfer_approved_at: Date | null;
 }
 
 /**
@@ -243,6 +246,9 @@ export interface ExpireCandidate {
  * درگاه هرگز (`failure_code IS NULL` یعنی هنوز نپرسیده‌ایم) · جوان‌تر از سقفِ انقضا (۷۲ ساعت) هرگز — نه
  * آستانه‌ی ۲۰ دقیقه‌ی کهنگی: staff این‌جا **همان** قاعده‌ی sweep را دستی اجرا می‌کند (وقتی sweep خاموش است)،
  * نه قاعده‌ای شل‌تر. و خودِ مسیر پیش از باطل‌کردن یک verifyِ تازه زیرِ قفل می‌زند.
+ *
+ * ★ ردیفِ **ادعاشده** پیش از پله‌ی `failure_code` جواب می‌گیرد (ADR-075): درگاه برایش همیشه «نمی‌دانم»
+ * می‌گوید، پس «اول verify کن» راهنمایی به بن‌بست بود. جواب دستِ staff است: تایید یا رد.
  */
 export function expireBlockedReason(
   row: ExpireCandidate,
@@ -252,6 +258,9 @@ export function expireBlockedReason(
   if (row.status !== "pending") return `ردیف در وضعیتِ «${row.status}» است؛ فقط pending باطل می‌شود.`;
   if (row.authority === null) {
     return "ردیفِ یتیم (بدونِ authority) باطل نمی‌شود — شاید پولش گرفته شده؛ راهش فرزندخواندگی است.";
+  }
+  if (row.transfer_claimed_at !== null && row.transfer_approved_at === null) {
+    return "کاربر اعلامِ واریز کرده و هنوز بررسی نشده — یا تاییدش کن، یا اول ادعا را رد کن.";
   }
   if (row.failure_code === null) {
     return "درگاه هنوز یک‌بار هم پاسخ نداده (ADR-056) — اول verify کن.";

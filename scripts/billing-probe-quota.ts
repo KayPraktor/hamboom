@@ -46,8 +46,8 @@ async function ensurePlan(
 ): Promise<void> {
   await pool.query(
     `INSERT INTO plans (code, name, description, price_monthly_rial, price_yearly_rial,
-                        max_members, max_boards, max_storage_bytes, features, is_active, sort_order)
-     VALUES ($1, $1, 'سنجه', 0, 0, $3, $2, $4, '[]'::jsonb, false, 98)
+                        max_members, max_boards, max_storage_bytes, version_retention_days, features, is_active, sort_order)
+     VALUES ($1, $1, 'سنجه', 0, 0, $3, $2, $4, 7, '[]'::jsonb, false, 98)
      ON CONFLICT (code) DO UPDATE
        SET max_boards = $2, max_members = $3, max_storage_bytes = $4`,
     [code, boards, members, storage],

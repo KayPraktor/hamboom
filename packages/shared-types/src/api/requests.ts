@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { billingPeriod } from "./billing.ts";
+import { commentAnchor } from "./comment.ts";
 import { assignableBoardRole, boardAccessMode } from "./roles.ts";
 
 /**
@@ -80,8 +81,19 @@ export type PatchFolderBody = z.infer<typeof patchFolderBody>;
 export const createBoardBody = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   teamId: z.string().uuid("teamId باید UUID باشد").optional(),
+  /** بورد با محتوای این قالب ساخته می‌شود (M7 فاز ۴). */
+  templateId: z.string().uuid("templateId باید UUID باشد").optional(),
 });
 export type CreateBoardBody = z.infer<typeof createBoardBody>;
+
+/**
+ * ثبتِ نسخه — [ADR-077](../../../../ARCHITECTURE_DECISIONS.md#adr-077). نسخه‌ی خودکار را فقط سرور می‌سازد، پس نوعِ `auto` اینجا نیست.
+ */
+export const createBoardVersionBody = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("manual"), label: z.string().trim().min(1).max(120) }),
+  z.object({ kind: z.literal("pre_restore") }),
+]);
+export type CreateBoardVersionBody = z.infer<typeof createBoardVersionBody>;
 
 export const patchBoardBody = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -108,6 +120,29 @@ export type AddBoardMemberBody = z.infer<typeof addBoardMemberBody>;
 
 export const patchBoardMemberRoleBody = z.object({ role: assignableBoardRole });
 export type PatchBoardMemberRoleBody = z.infer<typeof patchBoardMemberRoleBody>;
+
+// ── M7 فاز ۶ (کامنت) — ADR-078 ──
+
+/** ⚠️ بایتِ صفر را Postgres در `text` نمی‌پذیرد؛ بدونِ این شرط به ۵۰۰ می‌رسید. */
+const commentText = z
+  .string()
+  .trim()
+  .min(1, "متنِ پیام خالی است.")
+  .max(4000, "متنِ پیام بیش از ۴۰۰۰ نویسه است.")
+  .refine((text) => !text.includes("\0"), "متنِ پیام نویسه‌ی نامعتبر دارد.");
+
+/** پاسخ به یک گفت‌وگو، و ویرایشِ یک پیام. */
+export const commentTextBody = z.object({ body: commentText });
+export type CommentTextBody = z.infer<typeof commentTextBody>;
+
+export const createCommentThreadBody = z.object({ anchor: commentAnchor, body: commentText });
+export type CreateCommentThreadBody = z.infer<typeof createCommentThreadBody>;
+
+/** بدونِ `threadId` یعنی همه‌ی منشن‌های من. */
+export const readMentionsBody = z.object({
+  threadId: z.string().uuid("threadId باید UUID باشد").optional(),
+});
+export type ReadMentionsBody = z.infer<typeof readMentionsBody>;
 
 // ── M4 (billing)، فاز ۲ ─────────────────────────────────────────────────
 

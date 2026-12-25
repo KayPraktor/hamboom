@@ -17,6 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:transfer": "playwright test -c playwright.transfer.config.ts",
+    "test:e2e:bundle": "playwright test -c playwright.bundle.config.ts",
     "test:e2e:p2": "playwright test -c playwright.p2.config.ts",
     "test:e2e:csp": "playwright test -c playwright.csp.config.ts",
     "test:e2e:assets": "playwright test -c playwright.assets.config.ts"

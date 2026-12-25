@@ -8,7 +8,7 @@
  * pnpm infra:restore-storage -- --to-live             # ⚠️ روی باکت‌های زنده می‌نویسد (بازیابیِ واقعی)
  * pnpm infra:restore-storage -- --database=hamboom_restore_drill   # کاتالوگ از دیتابیسِ مشق (بعد از restore-drill --keep)
  * pnpm infra:restore-storage -- --keep                # اشیاءِ drill پاک نشوند (بازرسیِ دستی)
- * pnpm infra:restore-storage -- --self-test           # ★★ هشت سناریو، شش شکستنِ عمدی
+ * pnpm infra:restore-storage -- --self-test           # ★★ سیزده سناریو، یازده شکستنِ عمدی
  * ```
  *
  * ── چرا این اسکریپت جدی‌تر از «تصاویرِ آپلودی» است ────────────────────────
@@ -32,13 +32,9 @@ import { createS3ObjectStore, ensureBucket, type ObjectStore } from "@hamboom/st
 
 import { createDbPool } from "../apps/api/src/plugins/db.ts";
 import { backupStoreConfig } from "./backup-common.ts";
+import { SNAPSHOT_BUCKET_CATALOG_SQL, type CatalogRow } from "./blob-catalog.ts";
 import { latestStorageManifest, parseStorageManifest, type StorageManifest } from "./backup-run.ts";
-import {
-  restoreAndVerify,
-  selectEntries,
-  type SnapshotRow,
-  type StorageCheck,
-} from "./restore-storage-core.ts";
+import { restoreAndVerify, selectEntries, type StorageCheck } from "./restore-storage-core.ts";
 
 function argValue(argv: string[], name: string): string | undefined {
   const arg = argv.find((a) => a.startsWith(`--${name}=`));
@@ -51,21 +47,26 @@ function report(label: string, checks: StorageCheck[]): number {
   return checks.filter((c) => !c.ok).length;
 }
 
-async function snapshotRows(
+async function catalogRows(
   databaseUrl: string,
   ssl: boolean,
   prefix: string,
-): Promise<SnapshotRow[]> {
+): Promise<CatalogRow[]> {
   const pool = createDbPool({ connectionString: databaseUrl, ssl, poolMax: 2 });
   try {
-    const res = await pool.query<{ storage_key: string; byte_size: number; state_vector: Buffer }>(
-      "SELECT storage_key, byte_size, state_vector FROM board_snapshots WHERE storage_key LIKE $1 || '%' ORDER BY storage_key",
+    const res = await pool.query<{
+      storage_key: string;
+      byte_size: number | null;
+      state_vector: Buffer | null;
+    }>(
+      `SELECT * FROM (${SNAPSHOT_BUCKET_CATALOG_SQL}) c
+        WHERE storage_key LIKE $1 || '%' ORDER BY storage_key`,
       [prefix],
     );
     return res.rows.map((r) => ({
       storageKey: r.storage_key,
       byteSize: r.byte_size,
-      stateVector: new Uint8Array(r.state_vector),
+      stateVector: r.state_vector === null ? null : new Uint8Array(r.state_vector),
     }));
   } finally {
     await pool.end();
@@ -149,11 +150,11 @@ async function main(): Promise<void> {
     const scope = { bucket: b.name, prefix };
     const entries = selectEntries(manifest, scope);
     const snapshots =
-      b.kind === "snapshots" ? await snapshotRows(databaseUrl, env.DATABASE_SSL, prefix) : null;
+      b.kind === "snapshots" ? await catalogRows(databaseUrl, env.DATABASE_SSL, prefix) : null;
 
     console.log(
       `\n▶ ${b.name} → ${targetBucket}${prefix === "" ? "" : ` (زیرِ ${prefix})`} · ${String(entries.length)} ورودی` +
-        (snapshots === null ? "" : ` · ${String(snapshots.length)} ردیفِ board_snapshots`),
+        (snapshots === null ? "" : ` · ${String(snapshots.length)} ردیفِ کاتالوگ`),
     );
     const checks = await restoreAndVerify({ backups, target, manifest, scope, snapshots });
     reds += report(targetBucket, checks);
@@ -178,7 +179,7 @@ async function main(): Promise<void> {
   console.log(
     toLive
       ? "\n✔ بازیابیِ واقعی روی باکت‌های زنده انجام و راستی‌آزمایی شد."
-      : "\n✔ آینه روی باکتِ drill بازیابی شد: هر شیء هم‌اندازه و هم‌hash، هر snapshotِ کاتالوگ بایت دارد و باز می‌شود.",
+      : "\n✔ آینه روی باکتِ drill بازیابی شد: هر شیء هم‌اندازه و هم‌hash، هر سندِ کاتالوگ بایت دارد و باز می‌شود.",
   );
 }
 

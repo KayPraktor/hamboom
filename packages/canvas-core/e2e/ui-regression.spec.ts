@@ -25,12 +25,12 @@ test("پالتِ استیکی ۱۲ رنگ دارد (شمارش + golden)", async
   await expect(page.locator(".hb-palette-picker")).toHaveScreenshot("sticky-palette.png");
 });
 
-test("نوار ابزار ۱۱ ابزار دارد و هر کدام نامِ در دسترس دارد", async ({ page }) => {
+test("نوار ابزار ۱۲ ابزار دارد و هر کدام نامِ در دسترس دارد", async ({ page }) => {
   await gotoDemo(page);
   const toolbar = page.locator(".hb-toolbar[role='toolbar']");
   await expect(toolbar).toBeVisible();
   const tools = toolbar.locator("button.hb-tool");
-  await expect(tools).toHaveCount(11);
+  await expect(tools).toHaveCount(12);
   // هر دکمه aria-label دارد (نگهبانِ دسترس‌پذیریِ گام ۵٫۴ در مرورگرِ واقعی).
   const count = await tools.count();
   for (let i = 0; i < count; i++) {

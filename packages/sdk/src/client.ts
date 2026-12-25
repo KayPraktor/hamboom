@@ -20,6 +20,7 @@ import type {
   TransferApproveRequest,
   TransferClaimRequest,
   TransferInstructions,
+  TransferRejectRequest,
   AdminUserDetail,
   AdminUserSummary,
   AssetPresignRequest,
@@ -31,13 +32,20 @@ import type {
   BoardMember,
   BoardRole,
   BoardSummary,
+  BoardVersion,
+  Comment,
+  CommentTextBody,
+  CommentThread,
   CreateBoardBody,
+  CreateBoardVersionBody,
+  CreateCommentThreadBody,
   CreateFolderBody,
   CheckoutBody,
   CreateInviteBody,
   CreateTeamBody,
   Folder,
   Invoice,
+  Mention,
   OtpRequestBody,
   OtpVerifyBody,
   PatchBoardBody,
@@ -49,14 +57,17 @@ import type {
   PhoneRevealResult,
   Plan,
   PutAccessBody,
+  ReadMentionsBody,
   ResolveLinkBody,
   StepUpVerifyRequest,
   SuspendRequest,
   Subscription,
   Team,
+  Template,
   TeamMember,
   TeamRole,
   User,
+  UserPublic,
 } from "@hamboom/shared-types";
 
 import { SdkError } from "./errors.ts";
@@ -106,6 +117,12 @@ export interface AccessUpdateResult {
   linkActive: boolean;
   /** فقط همین‌بار برمی‌گردد (توکنِ خام)؛ برای اشتراک باید کپی شود. */
   linkToken?: string;
+}
+export interface MentionsResult {
+  /** ۵۰ تای آخر، تازه‌ترین اول. */
+  items: Mention[];
+  /** شمارِ **همه‌ی** خوانده‌نشده‌ها، نه فقط این ۵۰ تا. */
+  unread: number;
 }
 export interface RtTokenResult {
   token: string;
@@ -267,6 +284,16 @@ export function createClient(options: ClientOptions) {
         accessToken = r.accessToken;
         return r;
       },
+      /**
+       * خروج: سرور نشستِ همین مرورگر را می‌بندد. ⚠️ اگر به سرور نرسید **خطا می‌دهد** و توکن می‌مانَد؛
+       * کوکی HttpOnly است و از این‌جا پاک نمی‌شود، پس خروجِ فقط-محلی خروج نیست.
+       */
+      async logout(): Promise<void> {
+        // پاسخِ refreshِ در راه وگرنه توکن را بعد از خروج برمی‌گردانَد.
+        await refreshing;
+        await request("POST", "/auth/logout", { noAuth: true });
+        accessToken = null;
+      },
       /** refreshِ دستی؛ `false` یعنی نشست تمام شده. */
       async refresh(): Promise<boolean> {
         const ok = await doRefresh();
@@ -315,6 +342,11 @@ export function createClient(options: ClientOptions) {
       remove: (id: string): Promise<void> => request("DELETE", `/folders/${id}`),
     },
 
+    templates: {
+      list: (): Promise<{ templates: Template[] }> =>
+        request("GET", "/templates", { noAuth: true }),
+    },
+
     boards: {
       list: (query?: {
         q?: string;
@@ -339,6 +371,17 @@ export function createClient(options: ClientOptions) {
       async snapshot(id: string): Promise<Uint8Array | null> {
         const res = await rawAuthed("GET", `/boards/${id}/snapshot`, {});
         if (res.status === 204) return null;
+        if (!res.ok) return parse<never>(res); // خطا را می‌اندازد
+        return new Uint8Array(await res.arrayBuffer());
+      },
+      /** تاریخچه، تازه‌ترین اول — editor+ ([ADR-077](../../../ARCHITECTURE_DECISIONS.md#adr-077)). */
+      versions: (id: string): Promise<{ versions: BoardVersion[] }> =>
+        request("GET", `/boards/${id}/versions`),
+      createVersion: (id: string, body: CreateBoardVersionBody): Promise<BoardVersion> =>
+        request("POST", `/boards/${id}/versions`, { body }),
+      /** بایت‌های یک نسخه (سندِ کاملِ Yjs). */
+      async versionSnapshot(id: string, versionId: string): Promise<Uint8Array> {
+        const res = await rawAuthed("GET", `/boards/${id}/versions/${versionId}/snapshot`, {});
         if (!res.ok) return parse<never>(res); // خطا را می‌اندازد
         return new Uint8Array(await res.arrayBuffer());
       },
@@ -504,11 +547,16 @@ export function createClient(options: ClientOptions) {
          * قبلاً فاکتورِ دیگری را تسویه کرده (نگهبانِ بازپخش)، `TRANSFER_AMOUNT_MISMATCH` یعنی
          * مبلغ با فاکتور نمی‌خواند. اولی «شماره را دوباره بخوان»، دومی «این پولِ فاکتورِ دیگری است».
          */
-        approveTransfer: (
-          id: string,
-          body: TransferApproveRequest,
-        ): Promise<PaymentActionResult> =>
+        approveTransfer: (id: string, body: TransferApproveRequest): Promise<PaymentActionResult> =>
           request("POST", `/admin/payments/${id}/approve-transfer`, { body }),
+        /**
+         * ردِ ادعای «واریز کردم» (ADR-075) — فقط ادعا پاک می‌شود، پرداخت باطل **نمی‌شود**.
+         *
+         * ⚠️ `claimedRef` باید همان شماره‌ای باشد که روی صفحه است. ۴۰۹ `CONFLICT` یعنی کاربر در همین فاصله
+         * اصلاحش کرده: صفحه را تازه کن و شماره‌ی نو را در صورت‌حساب بگرد، نه اینکه دوباره رد بزنی.
+         */
+        rejectClaim: (id: string, body: TransferRejectRequest): Promise<PaymentActionResult> =>
+          request("POST", `/admin/payments/${id}/reject-claim`, { body }),
         /** استرداد — `manual` (مرجعِ دستی) یا `gateway`؛ زرین‌پال ۴۰۹ `REFUND_UNAVAILABLE` می‌دهد. */
         refund: (id: string, body: RefundRequest): Promise<RefundResult> =>
           request("POST", `/admin/payments/${id}/refund`, { body }),
@@ -536,6 +584,29 @@ export function createClient(options: ClientOptions) {
       /** نمای فقط‌خواندنیِ پرچم‌های قابلیت — امروز عمداً خالی است (M6-D7). */
       featureFlags: (): Promise<{ items: AdminFeatureFlag[] }> =>
         request("GET", "/admin/feature-flags"),
+    },
+
+    /** کامنت و منشن — [ADR-078](../../../ARCHITECTURE_DECISIONS.md#adr-078). خواندن viewer+، نوشتن commenter+. */
+    comments: {
+      threads: (boardId: string): Promise<{ threads: CommentThread[] }> =>
+        request("GET", `/boards/${boardId}/threads`),
+      create: (boardId: string, body: CreateCommentThreadBody): Promise<CommentThread> =>
+        request("POST", `/boards/${boardId}/threads`, { body }),
+      mentionable: (boardId: string): Promise<{ users: UserPublic[] }> =>
+        request("GET", `/boards/${boardId}/mentionable`),
+      reply: (threadId: string, body: CommentTextBody): Promise<Comment> =>
+        request("POST", `/threads/${threadId}/comments`, { body }),
+      resolve: (threadId: string): Promise<CommentThread> =>
+        request("POST", `/threads/${threadId}/resolve`),
+      unresolve: (threadId: string): Promise<CommentThread> =>
+        request("POST", `/threads/${threadId}/unresolve`),
+      edit: (commentId: string, body: CommentTextBody): Promise<Comment> =>
+        request("PATCH", `/comments/${commentId}`, { body }),
+      /** آخرین پیام که حذف شود، گفت‌وگو هم رفته است. */
+      remove: (commentId: string): Promise<void> => request("DELETE", `/comments/${commentId}`),
+      myMentions: (): Promise<MentionsResult> => request("GET", "/me/mentions"),
+      markMentionsRead: (body: ReadMentionsBody): Promise<void> =>
+        request("POST", "/me/mentions/read", { body }),
     },
 
     links: {

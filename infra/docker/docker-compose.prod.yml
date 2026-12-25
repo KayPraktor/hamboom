@@ -69,9 +69,9 @@ x-api-env: &api-env
   OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-120}
   OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
   OTP_COOLDOWN_SECONDS: ${OTP_COOLDOWN_SECONDS:-60}
-  RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
+  RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-1500}
   RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
-  RATE_LIMIT_OTP_MAX: ${RATE_LIMIT_OTP_MAX:-5}
+  RATE_LIMIT_OTP_MAX: ${RATE_LIMIT_OTP_MAX:-10}
   # ★ M6 فاز ۳ (ADR-066): پنجره‌ی step-upِ پنلِ ادمین — فقط api.
   ADMIN_STEP_UP_SECONDS: ${ADMIN_STEP_UP_SECONDS:-600}
   S3_ENDPOINT: ${S3_ENDPOINT}
@@ -252,6 +252,23 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       DATABASE_SSL: ${DATABASE_SSL:-false}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
+
+  # ── قالب‌های آماده (M7 فاز ۴) ───────────────────────────────────────────────
+  # با هر `up -d` بعد از migrate اجرا می‌شود و دوباره‌اجرایش بی‌اثر است. ⚠️ عمداً **هیچ‌کس منتظرش نیست**: اگر انبار جواب ندهد
+  # فقط گالریِ «بوردِ جدید» کهنه یا خالی می‌مانَد و محصول بالا می‌آید. نتیجه: `$C logs templates`.
+  templates:
+    image: hamboom/api:${IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    logging: *logging
+    restart: "no"
+    init: true
+    command: ["node", "scripts/templates-publish.ts"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment: *backup-env
 
   api:
     image: hamboom/api:${IMAGE_TAG:-local}
@@ -505,6 +522,26 @@ services:
       DATABASE_SSL: ${DATABASE_SSL:-false}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
+
+  # ── تاریخچه‌ی نسخه (M7 فاز ۵، ADR-077) ─────────────────────────────────────
+  #
+  #   $C --profile ops run --rm auto-version                                     # شبانه، پیش از backup-all
+  #   $C --profile ops run --rm auto-version node scripts/purge-versions.ts --delete   # هفتگی، پیش از sweep-orphans
+  #
+  # دوباره‌اجرای اولی بی‌اثر است. دومی بدونِ `--delete` فقط گزارش می‌دهد؛ مهلت از پلن می‌آید و پرچمی برای عوض‌کردنش نیست.
+  auto-version:
+    profiles: ["ops"]
+    image: hamboom/api:${IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    restart: "no"
+    init: true
+    command: ["node", "scripts/boards-auto-version.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *backup-env
 
   # ── نگهداشت و پاک‌سازی (M5 فاز ۸) ─────────────────────────────────────────
   #

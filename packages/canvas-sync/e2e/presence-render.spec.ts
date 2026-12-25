@@ -175,6 +175,17 @@ test("★★ دنبال‌کردن: نمای ب دقیقاً روی مکان‌�
     const state = window.__hbPair!.b!.api.getAppState();
     return { width: state.width, height: state.height };
   });
+
+  // ⚠️ **صبر تا مکان‌نما برسد** (M7 گام ۱٫۳). `follow` نما را همان لحظه عوض می‌کند، ولی `transform`ِ
+  // مکان‌نما یک یا دو فریم بعد از رندرِ ری‌اکت می‌آید؛ خواندنِ بی‌درنگ یک بار در ~۲۸ اجرا جای **قبلی** را
+  // می‌دید (۲۲۷ به‌جای ۳۱۷٫۵) و تست بی‌آنکه چیزی خراب باشد قرمز می‌شد. این صبر ادعا را شل نمی‌کند: با
+  // `follow`ِ بی‌اثر مکان‌نما هرگز به وسط نمی‌رسد و همین‌جا قرمز می‌شود.
+  await expect
+    .poll(async () => {
+      const { translate } = await sample(page, "b", ".hb-peer-cursor");
+      return Math.hypot(translate.x - size.width / 2, translate.y - size.height / 2);
+    })
+    .toBeLessThan(5);
   const { projection, translate } = await sample(page, "b", ".hb-peer-cursor");
 
   // ★ همان پروجکشنِ دست‌محاسبه، **و** آن نقطه واقعاً وسطِ بوم است.

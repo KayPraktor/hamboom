@@ -29,7 +29,6 @@ import { getTeamRole, requireTeamRole } from "../services/teams.ts";
 export interface TeamRouteDeps {
   pool: pg.Pool;
   requireAuth: preHandlerHookHandler;
-  appEnv: string;
   inviteTtlSeconds: number;
 }
 
@@ -180,31 +179,34 @@ export function registerTeamRoutes(app: FastifyInstance, deps: TeamRouteDeps): v
 
     const token = randomBytes(24).toString("base64url");
     const inviteId = randomUUID();
-    await deps.pool.query(
-      `INSERT INTO team_invites (id, team_id, channel, destination, role, token_hash, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now() + ($8 || ' seconds')::interval)`,
-      [
-        inviteId,
-        id,
-        channel,
-        destination,
-        role,
-        sha256hex(token),
-        sub,
-        String(deps.inviteTtlSeconds),
-      ],
-    );
+    await withTransaction(deps.pool, async (tx) => {
+      // ظرفیت را پذیرش می‌سنجد؛ این‌جا فقط برای این است که تیمِ پُر لینکی نسازد که مهمان با آن رد شود.
+      await assertQuota(tx, id, "members");
+      await tx.query(
+        `INSERT INTO team_invites (id, team_id, channel, destination, role, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + ($8 || ' seconds')::interval)`,
+        [
+          inviteId,
+          id,
+          channel,
+          destination,
+          role,
+          sha256hex(token),
+          sub,
+          String(deps.inviteTtlSeconds),
+        ],
+      );
+    });
 
-    // dev: توکن در لاگ + بدنه (curl)؛ production: پیامک/ایمیلِ واقعی (فاز بعد).
-    req.log.warn(
-      `[invite mock — فقط dev] تیمِ ${id} → ${destination} (${role}): توکنِ دعوت ${token}`,
-    );
+    // ★ api خودش پیامکی نمی‌فرستد؛ لینک به دعوت‌کننده برمی‌گردد تا خودش بفرستد (M7 گام ۷٫۰). برای همین پذیرش شماره را می‌سنجد:
+    //   پیامک فقط به همان شماره می‌رسید، ولی لینکِ کپی‌شده به دستِ هر کسی می‌رسد. ایمیلِ کسی تأیید نمی‌شود، پس دعوتِ ایمیلی لینک نمی‌گیرد.
+    // ⚠️ توکن فقط در بدنه‌ی پاسخ؛ در لاگ یا متنِ خطا نیاید (P7).
     return {
       inviteId,
       channel,
       destination,
       role,
-      ...(deps.appEnv === "local" ? { token } : {}),
+      ...(channel === "sms" ? { token } : {}),
     };
   });
 
@@ -214,35 +216,48 @@ export function registerTeamRoutes(app: FastifyInstance, deps: TeamRouteDeps): v
     const { token } = req.params as { token: string };
 
     return withTransaction(deps.pool, async (tx) => {
-      const { rows } = await tx.query<{ id: string; team_id: string; role: string }>(
-        `SELECT id, team_id, role FROM team_invites
-          WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()
-          FOR UPDATE`,
-        [sha256hex(token)],
+      const { rows } = await tx.query<{
+        id: string;
+        team_id: string;
+        role: string;
+        for_someone_else: boolean;
+      }>(
+        `SELECT i.id, i.team_id, i.role,
+                i.channel = 'sms' AND i.destination IS DISTINCT FROM u.phone AS for_someone_else
+           FROM team_invites i JOIN users u ON u.id = $2
+          WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now()
+          FOR UPDATE OF i`,
+        [sha256hex(token), sub],
       );
       if (rows.length === 0) throw new HttpError(404, "NOT_FOUND", "دعوت نامعتبر یا منقضی است.");
       const invite = rows[0]!;
-      // ★★ گیتِ ظرفیت فقط برای عضوِ **واقعاً تازه**.
-      //    ⚠️ این `ON CONFLICT DO UPDATE` یک upsert است، نه insert: اگر کاربر از قبل عضو
-      //    باشد فقط نقشش عوض می‌شود و **هیچ ردیفی اضافه نمی‌شود**. گیت‌زدن بی‌قید یعنی
-      //    عضوِ موجودی که صرفاً نقشش تغییر می‌کند بی‌دلیل رد شود. `xmax = 0` در
-      //    RETURNING دقیقاً می‌گوید کدام‌یک رخ داد.
-      const already = await tx.query(
-        "SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2",
+      if (invite.for_someone_else) {
+        throw new HttpError(
+          403,
+          "FORBIDDEN",
+          "این دعوت برای شماره‌ی دیگری است. با همان شماره وارد شو، یا از دعوت‌کننده بخواه برای این شماره دعوت بسازد.",
+        );
+      }
+      // ★★ عضوِ فعلی همان نقشی را نگه می‌دارد که داشت و ظرفیتی هم نمی‌گیرد. تا M7 گام ۷٫۰ نقشِ دعوت رویش می‌نشست، حتی روی مالکِ
+      //    تیم؛ عوض‌کردنِ نقش کارِ `PATCH …/members/:userId` است که مالک را هم نگه می‌دارد.
+      const current = await tx.query<{ role: string }>(
+        "SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2",
         [invite.team_id, sub],
       );
-      if (already.rows.length === 0) await assertQuota(tx, invite.team_id, "members");
-
-      await tx.query(
-        `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
-         ON CONFLICT (team_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
-        [invite.team_id, sub, invite.role],
-      );
+      if (current.rows.length === 0) {
+        await assertQuota(tx, invite.team_id, "members");
+        // دو دعوتِ هم‌زمانِ یک نفر: `assertQuota` ردیفِ تیم را قفل کرده، پس دومی این‌جا به ردیفِ اولی می‌رسد.
+        await tx.query(
+          `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
+           ON CONFLICT (team_id, user_id) DO NOTHING`,
+          [invite.team_id, sub, invite.role],
+        );
+      }
       await tx.query(
         "UPDATE team_invites SET accepted_at = now(), accepted_by = $1 WHERE id = $2",
         [sub, invite.id],
       );
-      return { teamId: invite.team_id, role: invite.role };
+      return { teamId: invite.team_id, role: current.rows[0]?.role ?? invite.role };
     });
   });
 }

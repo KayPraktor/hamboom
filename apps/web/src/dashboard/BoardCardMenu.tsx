@@ -2,11 +2,12 @@ import type { BoardSummary } from "@hamboom/shared-types";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
-import { useMoveBoard, useTrashBoard } from "./boards-queries.ts";
+import { errorMessage } from "../api/error-message.ts";
+import { useDuplicateBoard, useMoveBoard, useTrashBoard } from "./boards-queries.ts";
 import { useFolders } from "./folders-queries.ts";
 
 /**
- * منوی یک کارتِ بورد در نمای زنده — انتقال به فولدر و انتقال به سطل.
+ * منوی یک کارتِ بورد در نمای زنده — تکثیر، انتقال به فولدر و انتقال به سطل.
  *
  * ★ فولدرها per-team اند و `BoardSummary` تیم را ندارد، پس اینجا `boards.get` می‌زنیم تا
  *   `teamId` (+ فولدرِ فعلی) را بگیریم، بعد فولدرهای همان تیم را. فقط وقتی منو **باز** است
@@ -19,9 +20,10 @@ export function BoardCardMenu({ board, onClose }: { board: BoardSummary; onClose
   const folders = useFolders(teamId ?? "", teamId != null);
   const move = useMoveBoard();
   const trash = useTrashBoard();
+  const duplicate = useDuplicateBoard();
 
   const currentFolderId = full.data?.folderId ?? null;
-  const busy = move.isPending || trash.isPending;
+  const busy = move.isPending || trash.isPending || duplicate.isPending;
 
   const doMove = (folderId: string | null): void => {
     move.mutate({ id: board.id, folderId }, { onSuccess: onClose });
@@ -32,6 +34,21 @@ export function BoardCardMenu({ board, onClose }: { board: BoardSummary; onClose
       {/* پس‌زمینه‌ی نامرئی: کلیک بیرون منو را می‌بندد. */}
       <button type="button" className="menu-backdrop" aria-label="بستنِ منو" onClick={onClose} />
       <div className="card-menu" role="menu">
+        <button
+          type="button"
+          role="menuitem"
+          className="card-menu__item"
+          disabled={busy}
+          onClick={() => duplicate.mutate(board.id, { onSuccess: onClose })}
+        >
+          {duplicate.isPending ? "در حال تکثیر…" : "تکثیر"}
+        </button>
+        {duplicate.isError && (
+          <p className="card-menu__hint field-error" role="alert">
+            {errorMessage(duplicate.error)}
+          </p>
+        )}
+        <div className="card-menu__divider" />
         <p className="card-menu__label">انتقال به فولدر</p>
         {full.isPending ? (
           <p className="card-menu__hint">در حال بارگذاری…</p>

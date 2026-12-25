@@ -7,7 +7,8 @@
   "description": "موتور بوم هم‌بوم — رندر، عناصر، ابزارها و قرارداد sync. بدون شبکه.",
   "exports": {
     ".": "./src/index.ts",
-    "./sync": "./src/sync/index.ts"
+    "./sync": "./src/sync/index.ts",
+    "./export": "./src/export/index.ts"
   },
   "scripts": {
     "assets": "node scripts/copy-excalidraw-fonts.mjs",
@@ -15,6 +16,10 @@
     "dev": "vite",
     "prebuild:demo": "pnpm run assets",
     "build:demo": "vite build",
+    "preprobe:export": "pnpm run assets",
+    "probe:export": "node scripts/export-probe.mjs",
+    "prebuild:templates": "pnpm run assets",
+    "build:templates": "node scripts/build-templates.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",

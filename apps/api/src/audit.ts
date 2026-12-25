@@ -57,7 +57,9 @@ export type AuditAction =
   // کارت‌به‌کارت (ADR-070) — ★★ **تنها جهشِ ادمینی که مستقیماً پول را به سرویس تبدیل می‌کند
   //   بدونِ اینکه هیچ طرفِ سومی تاییدش کرده باشد.** پس ردیفِ ممیزی‌اش شماره‌ی مرجعِ بانک و
   //   مبلغِ مشاهده‌شده را هم نگه می‌دارد، نه فقط «چه کسی و کِی».
-  | "payment.approveTransfer";
+  | "payment.approveTransfer"
+  // M7 فاز ۱ (ADR-075) — «این واریز نیامد»: ادعا پاک می‌شود، پرداخت باز می‌مانَد.
+  | "payment.rejectClaim";
 
 /** نوعِ هدفِ عمل — ستونِ `target_type`؛ `target_id` شناسه‌ی همان جدول است. */
 export type AuditTargetType = "user" | "team" | "board" | "payment" | "subscription" | "staff";

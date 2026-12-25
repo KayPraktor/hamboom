@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
-# ★★ probeِ شبکه‌ی VMِ آروان — ورودیِ تصمیمِ M5-D10 (مقصدِ رجیستریِ ایمیج).
+# ★★ probeِ سرورِ تازه: پیش از استقرار بگو این ماشین به کارِ ما می‌آید یا نه.
 #
-# ── چرا این فایل وجود دارد ───────────────────────────────────────────────────
-#
-# M5-D10 عمداً باز مانده چون جوابش **حدس‌زدنی نیست**: از ماشینِ توسعه معلوم نمی‌شود
-# که یک VM در ایران به کدام مخزن می‌رسد. این اسکریپت آن را **اندازه می‌گیرد** و یک
-# جدولِ حکم چاپ می‌کند.
+# چیزهایی که از ماشینِ توسعه **حدس‌زدنی نیستند**: یک VM در ایران به کدام مقصدها می‌رسد، و پردازنده و دیسکش در
+# برابرِ ماشینی که بار رویش اندازه گرفته شد (M7 گام ۷٫۵) کجاست.
 #
 # ⚠️ سه گروه سوال دارد و هر سه لازم‌اند:
-#   ۱. **پایه‌ها** — بدونِ `postgres:16-alpine` و `redis:7-alpine` استک اصلاً بالا
-#      نمی‌آید. این مقدم بر انتخابِ رجیستری است.
-#   ۲. **ایمیج‌های خودمان** — رجیستری یا انتقالِ دستی؟
-#   ۳. ★★ **مقصدهای runtime** — زرین‌پال، sms.ir و Object Storage. اگر VM به این‌ها
-#      نرسد، هیچ رجیستری‌ای به دردمان نمی‌خورد. این گروه اغلب فراموش می‌شود.
+#   ۱. **پایه‌ها** — بدونِ `postgres:16-alpine` و `redis:7-alpine` استک اصلاً بالا نمی‌آید. نرسید؟ ایمیج‌های خودمان
+#      که همیشه با `infra:ship` می‌آیند (ADR-063)؛ همان دستور با `--base` این دو را هم می‌بَرد.
+#   ۲. ★★ **مقصدهای runtime** — sms.ir، Object Storage و درگاه. اگر VM به این‌ها نرسد، استقرار بی‌معناست.
+#   ۳. **توانِ ماشین** — پردازنده و زمانِ تاییدِ نوشتن روی دیسک.
 #
-# اجرا **روی خودِ VM**:
-#     bash probe-vm.sh            # کاملِ آزمون‌ها
-#     ARVAN_REGISTRY=<host> bash probe-vm.sh
-#
-# خروجی را کامل بفرست؛ ADRِ M5-D10 از روی همین نوشته می‌شود.
+# اجرا **روی خودِ VM، بعد از نصبِ Docker** (RUNBOOK §۱٫۲):
+#     bash infra/probe-vm.sh
 
 set -u
 
@@ -57,7 +50,8 @@ docker_pull() {
   if out=$(docker pull "$image" 2>&1); then
     end=$(date +%s)
     row "$name" "ok" "pull شد در $((end - start)) ثانیه"
-    docker rmi "$image" >/dev/null 2>&1
+    # ⚠️ postgres و redis **می‌مانند**: چند دقیقه بعد همین‌ها لازم‌اند و دانلودِ دوباره فقط وقت می‌گیرد.
+    [ "$image" = "hello-world:latest" ] && docker rmi "$image" >/dev/null 2>&1
   else
     row "$name" "no" "$(echo "$out" | tail -1 | cut -c1-90)"
   fi
@@ -69,7 +63,8 @@ if command -v docker >/dev/null 2>&1; then
   echo "docker: $(docker --version 2>&1 | head -1)"
   echo "compose: $(docker compose version 2>&1 | head -1)"
 else
-  echo "⚠️ docker نصب نیست — اول نصبش کن، وگرنه بقیه‌ی این probe بی‌معناست."
+  echo "✖ docker نصب نیست — اول RUNBOOK §۱٫۲ را تا نصبِ Docker برو، بعد دوباره این را بزن."
+  exit 1
 fi
 echo "cpu: $(nproc 2>/dev/null || echo '?') · رم: $(free -h 2>/dev/null | awk '/Mem:/{print $2}' || echo '?')"
 echo "دیسکِ آزاد: $(df -h / 2>/dev/null | awk 'NR==2{print $4}')"
@@ -80,39 +75,32 @@ docker_pull "پایه — hello-world (Docker Hub)" "hello-world:latest"
 docker_pull "پایه — postgres:16-alpine" "postgres:16-alpine"
 docker_pull "پایه — redis:7-alpine" "redis:7-alpine"
 
-# آینه‌ی داخلی، اگر Docker Hub مستقیم نیامد.
-for mirror in docker.arvancloud.ir registry.docker.ir docker.iranrepo.ir; do
-  http_reach "آینه‌ی احتمالی — $mirror" "https://$mirror/v2/"
-done
-
-# ── گروه ۲: مقصدهای ممکنِ ایمیج‌های خودمان ─────────────────────────────────
-http_reach "رجیستری — Docker Hub API" "https://registry-1.docker.io/v2/"
-http_reach "رجیستری — GHCR (ghcr.io)" "https://ghcr.io/v2/"
-if [ -n "${ARVAN_REGISTRY:-}" ]; then
-  http_reach "رجیستری — آروان ($ARVAN_REGISTRY)" "https://$ARVAN_REGISTRY/v2/"
-else
-  row "رجیستری — آروان" "?" "ARVAN_REGISTRY تنظیم نشده؛ اگر فعالش کردی دوباره با آن اجرا کن"
-fi
-
-# ── گروه ۳: اگر قرار باشد VM **خودش** build کند ────────────────────────────
-http_reach "build — github.com" "https://github.com/"
-http_reach "build — registry.npmjs.org" "https://registry.npmjs.org/"
-http_reach "build — apt.postgresql.org (کلاینتِ pg، فاز ۷)" "https://apt.postgresql.org/"
-
-# ── گروه ۴: ★★ مقصدهای runtime — بدونِ این‌ها استقرار بی‌معناست ─────────────
-http_reach "runtime — زرین‌پال" "https://payment.zarinpal.com/"
+# ── گروه ۲: ★★ مقصدهای runtime — بدونِ این‌ها استقرار بی‌معناست ─────────────
 http_reach "runtime — sms.ir" "https://api.sms.ir/"
 http_reach "runtime — Object Storageِ آروان" "https://s3.ir-thr-at1.arvanstorage.ir/"
+http_reach "runtime — زرین‌پال (فقط اگر درگاه است)" "https://payment.zarinpal.com/"
 
-# ── سرعتِ خطِ خروجی: هزینه‌ی انتقالِ ~۱٫۲GB ایمیج را تخمین می‌زند ────────────
-speed=$(curl -s -o /dev/null -w '%{speed_download}' --max-time 30 \
-  https://speed.hetzner.de/100MB.bin 2>/dev/null)
-if [ -n "$speed" ] && [ "${speed%.*}" -gt 0 ] 2>/dev/null; then
-  mbps=$(awk -v s="$speed" 'BEGIN{printf "%.1f", s*8/1000000}')
-  row "سرعتِ دانلود (نمونه)" "ok" "${mbps} Mb/s ⇒ ~۱٫۲GB ایمیج در حدودِ $(awk -v s="$speed" 'BEGIN{printf "%d", 1200000000/s/60}') دقیقه"
+# ── گروه ۳: توانِ ماشین، در برابرِ ماشینِ تمرین (M7 گام ۷٫۵: ۵۰ تا ۱۰۰ کاربرِ فعال) ───────
+#
+# هر دو داخلِ ایمیجِ postgres اجرا می‌شوند تا روی هر توزیعی **همان** برنامه سنجیده شود. مرز = نصفِ توانِ ماشینِ تمرین.
+CPU_REF=3.2 # ثانیه
+DISK_REF=250 # نوشتنِ تاییدشده در ثانیه
+cpu=$(docker run --rm postgres:16-alpine sh -c 'time awk "BEGIN{for(i=0;i<5000000;i++)s+=i%7}"' 2>&1 | awk '/real/{print $3+0}')
+if [ -n "$cpu" ]; then
+  verdict=$(awk -v c="$cpu" -v r="$CPU_REF" 'BEGIN{print (c<=2*r)?"ok":"no"}')
+  row "پردازنده (یک هسته)" "$verdict" "${cpu} ثانیه؛ ماشینِ تمرین ${CPU_REF} (کمتر بهتر، تا دو برابر قبول)"
 else
-  row "سرعتِ دانلود (نمونه)" "?" "اندازه‌گیری نشد (مبدأ در دسترس نبود)"
+  row "پردازنده (یک هسته)" "?" "اندازه‌گیری نشد (ایمیجِ postgres نیامد)"
 fi
+t0=$(date +%s%N)
+if dd if=/dev/zero of=/var/tmp/hamboom-probe bs=8k count=500 oflag=dsync 2>/dev/null; then
+  ops=$(( 500 * 1000000000 / ( $(date +%s%N) - t0 ) ))
+  verdict=ok; [ "$ops" -lt $((DISK_REF / 2)) ] && verdict=no
+  row "دیسک (نوشتنِ تاییدشده)" "$verdict" "${ops} در ثانیه؛ ماشینِ تمرین ${DISK_REF} (بیشتر بهتر، تا نصفش قبول)"
+else
+  row "دیسک (نوشتنِ تاییدشده)" "?" "اندازه‌گیری نشد"
+fi
+rm -f /var/tmp/hamboom-probe
 
 echo
 printf '%-52s %-5s %s\n' "چه چیزی" "حکم" "جزئیات"
@@ -123,6 +111,4 @@ for r in "${ROWS[@]}"; do
   printf '%-52s %-5s %s\n' "$n" "$mark" "$d"
 done
 echo
-echo "خلاصه: $PASS رسید · $FAIL نرسید/نامعلوم"
-echo
-echo "⚠️ خروجیِ کامل را بفرست — تصمیمِ M5-D10 از روی همین نوشته می‌شود، نه از روی حدس."
+echo "خلاصه: $PASS قبول · $FAIL رد/نامعلوم"

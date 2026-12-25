@@ -20,6 +20,7 @@ import { buildApp } from "../apps/api/src/app.ts";
 import { recordAudit } from "../apps/api/src/audit.ts";
 import { loadApiConfig } from "../apps/api/src/config.ts";
 import { withTransaction } from "../apps/api/src/plugins/db.ts";
+import { createSnapshotObjectStore } from "../apps/api/src/plugins/s3.ts";
 import {
   adminFeatureFlag,
   adminMe,
@@ -37,13 +38,19 @@ import {
   reconcileReport,
   refundResult,
   boardSummary,
+  boardVersion,
+  comment,
+  commentThread,
   folder,
   invoice,
+  mention,
   plan,
   subscription,
   systemStatus,
   team,
+  template,
   user,
+  userPublic,
 } from "../packages/shared-types/src/api/index.ts";
 import { createClient, SdkError, type FetchLike } from "../packages/sdk/src/index.ts";
 
@@ -144,6 +151,111 @@ async function main(): Promise<void> {
     if (fld.teamId !== me.teams[0]!.id) throw new Error("teamId mismatch");
   });
 
+  // ── قالب‌ها (M7 فاز ۴). ردیفِ خودِ این چک، تا به `templates:publish` وابسته نباشد؛ محتوا را `boards:copy` می‌سنجد. ──
+  const templateSlug = `contract-${randomUUID()}`;
+  await app.db.query(
+    `INSERT INTO templates (id, slug, title, category, doc_storage_key)
+     VALUES ($1, $2, 'قالبِ قرارداد', 'other', 'templates/contract/none.ybin')`,
+    [randomUUID(), templateSlug],
+  );
+  let templateErr: unknown;
+  const { templates } = await sdk.templates.list();
+  await sdk.boards.create({ templateId: randomUUID() }).catch((e: unknown) => (templateErr = e));
+  await app.db.query("DELETE FROM templates WHERE slug = $1", [templateSlug]);
+  check("56) GET /templates → template.parse روی هر ردیف، بدونِ هیچ فیلدِ اضافه", () => {
+    if (!templates.some((t) => t.slug === templateSlug)) throw new Error("ردیفِ چک در فهرست نیست");
+    for (const t of templates) template.strict().parse(t);
+  });
+  check(
+    "57) `templateId` از sdk تا api می‌رسد: قالبِ ناموجود ⇒ ۴۰۴ NOT_FOUND، نه بوردِ خالی",
+    () => {
+      if (!(templateErr instanceof SdkError)) throw new Error("SdkError نبود — templateId گم شد؟");
+      if (templateErr.status !== 404 || templateErr.code !== "NOT_FOUND") {
+        throw new Error(`status=${templateErr.status} code=${templateErr.code}`);
+      }
+    },
+  );
+
+  // ── تاریخچه‌ی نسخه (M7 فاز ۵). محتوا، نقش‌ها و فشرده‌سازی را `boards:versions` می‌سنجد. ──
+  let versionErr: unknown;
+  let saved: unknown;
+  let versions: unknown[] = [];
+  let versionBytes: Uint8Array | null = null;
+  try {
+    const v = await sdk.boards.createVersion(created.id, {
+      kind: "manual",
+      label: "نسخه‌ی قرارداد",
+    });
+    saved = v;
+    ({ versions } = await sdk.boards.versions(created.id));
+    versionBytes = await sdk.boards.versionSnapshot(created.id, v.id);
+    await sdk.boards
+      .versionSnapshot(created.id, randomUUID())
+      .catch((e: unknown) => (versionErr = e));
+    await createSnapshotObjectStore(config).deleteObject(`versions/${created.id}/${v.id}.ybin`);
+    await app.db.query("DELETE FROM board_versions WHERE id = $1", [v.id]);
+  } catch (e) {
+    saved = e;
+  }
+  check("58) ثبت و فهرستِ نسخه → boardVersion.parse، بدونِ هیچ فیلدِ اضافه", () => {
+    const v = boardVersion.strict().parse(saved);
+    if (v.label !== "نسخه‌ی قرارداد" || v.createdBy === null) throw new Error(JSON.stringify(v));
+    if (versions.length !== 1) throw new Error(`${versions.length} نسخه`);
+    for (const row of versions) boardVersion.strict().parse(row);
+  });
+  check("59) محتوای نسخه بایت است، و نسخه‌ی ناموجود ⇒ ۴۰۴ NOT_FOUND", () => {
+    if (versionBytes === null || versionBytes.byteLength === 0) throw new Error("بایت نیامد");
+    if (!(versionErr instanceof SdkError)) throw new Error("SdkError نبود");
+    if (versionErr.status !== 404 || versionErr.code !== "NOT_FOUND") {
+      throw new Error(`status=${versionErr.status} code=${versionErr.code}`);
+    }
+  });
+
+  // ── کامنت و منشن (M7 فاز ۶). نقش‌ها، منشنِ غریبه و P7 را `boards:comments` می‌سنجد. ──
+  let talk: { thread: unknown; threads: unknown[]; reply: unknown; edited: unknown } | undefined;
+  let mentionable: unknown[] = [];
+  let mine: { items: unknown[]; unread: number } | undefined;
+  let commentErr: unknown;
+  try {
+    const { user: me } = await sdk.me.get();
+    const thread = await sdk.comments.create(created.id, {
+      anchor: { kind: "point", x: 1, y: 2 },
+      body: `<@${me.id}> سلام`,
+    });
+    const reply = await sdk.comments.reply(thread.id, { body: "پاسخ" });
+    const edited = await sdk.comments.edit(reply.id, { body: "پاسخِ نو" });
+    const resolved = await sdk.comments.resolve(thread.id);
+    if (resolved.resolvedAt === null) throw new Error("حل‌شده نشد");
+    await sdk.comments.unresolve(thread.id);
+    const { threads } = await sdk.comments.threads(created.id);
+    talk = { thread, threads, reply, edited };
+    ({ users: mentionable } = await sdk.comments.mentionable(created.id));
+    mine = await sdk.comments.myMentions();
+    await sdk.comments.markMentionsRead({ threadId: thread.id });
+    for (const c of threads[0]!.comments) await sdk.comments.remove(c.id);
+    await sdk.comments.resolve(thread.id).catch((e: unknown) => (commentErr = e));
+  } catch (e) {
+    commentErr = e;
+  }
+  check("60) گفت‌وگو، پیام، منشن و فهرستِ افراد → همان DTOها، بدونِ هیچ فیلدِ اضافه", () => {
+    if (talk === undefined || mine === undefined) throw commentErr;
+    commentThread.strict().parse(talk.thread);
+    comment.strict().parse(talk.reply);
+    comment.strict().parse(talk.edited);
+    if (talk.threads.length !== 1) throw new Error(`${talk.threads.length} گفت‌وگو`);
+    for (const t of talk.threads) commentThread.strict().parse(t);
+    if (mentionable.length !== 1) throw new Error(`${mentionable.length} نفر`);
+    for (const u of mentionable) userPublic.strict().parse(u);
+    if (mine.items.length !== 1 || mine.unread !== 0) throw new Error(JSON.stringify(mine));
+    for (const m of mine.items) mention.strict().parse(m);
+  });
+  check("61) آخرین پیام که حذف شود گفت‌وگو هم رفته ⇒ ۴۰۴ NOT_FOUND", () => {
+    if (!(commentErr instanceof SdkError)) throw new Error(`SdkError نبود: ${String(commentErr)}`);
+    if (commentErr.status !== 404 || commentErr.code !== "NOT_FOUND") {
+      throw new Error(`status=${commentErr.status} code=${commentErr.code}`);
+    }
+  });
+
   // ★ خطای §۵ → SdkError با code
   let sdkErr: unknown;
   try {
@@ -196,8 +308,8 @@ async function main(): Promise<void> {
   const probePlan = "probe_sdk";
   await app.db.query(
     `INSERT INTO plans (code, name, description, price_monthly_rial, price_yearly_rial,
-                        max_members, max_boards, max_storage_bytes, features, is_active, sort_order)
-     VALUES ($1, 'پلنِ قرارداد', 'فقط برای sdk:contract', 2500000, 25000000, 5, -1, 1073741824,
+                        max_members, max_boards, max_storage_bytes, version_retention_days, features, is_active, sort_order)
+     VALUES ($1, 'پلنِ قرارداد', 'فقط برای sdk:contract', 2500000, 25000000, 5, -1, 1073741824, 7,
              '[]'::jsonb, true, 97)
      ON CONFLICT (code) DO UPDATE SET is_active = true`,
     [probePlan],
@@ -1287,6 +1399,31 @@ async function main(): Promise<void> {
   );
   await app.db.query("DELETE FROM otp_challenges WHERE destination = $1", [phone]);
 
+  // ── M7 ۷٫۵ — «خروج» روی PGِ زنده: نشستِ همین مرورگر در سرور بسته می‌شود، دستگاهِ دیگر نه ──
+  const signIn = async (): Promise<string> => {
+    await sdk.auth.requestOtp({ phone });
+    const token = (await sdk.auth.verifyOtp({ phone, code: "424242" })).refreshToken!;
+    await app.db.query("DELETE FROM otp_challenges WHERE destination = $1", [phone]);
+    return token;
+  };
+  const post = async (url: string, refreshToken?: string): Promise<number> =>
+    (await app.inject({ method: "POST", url, payload: refreshToken ? { refreshToken } : {} })).statusCode;
+  const thisBrowser = await signIn();
+  const otherDevice = await signIn();
+  const rotatedAway = await refreshOnce(thisBrowser);
+  const left = await post("/auth/logout", thisBrowser); // ★ توکنِ **چرخیده** — پاسخِ چرخش هنوز به مرورگر نرسیده
+  const codes = {
+    left,
+    replay: await post("/auth/refresh", rotatedAway),
+    again: await post("/auth/logout", rotatedAway),
+    empty: await post("/auth/logout"),
+    other: await post("/auth/refresh", otherDevice),
+  };
+  check("62) ★★ خروج: نشستِ همین مرورگر دیگر توکن نمی‌دهد (حتی توکنِ تازه‌چرخیده) · دستگاهِ دیگر وصل می‌مانَد", () => {
+    const got = Object.entries(codes).map(([k, v]) => `${k}=${String(v)}`).join(" ");
+    if (got !== "left=200 replay=401 again=200 empty=200 other=200") throw new Error(got);
+  });
+
   // ── ★★ ۵۰–۵۵: کارت‌به‌کارت ([ADR-070](../ARCHITECTURE_DECISIONS.md#adr-070)) ──
   //    (۵۳ تا ۵۵ از بازبینیِ خصمانه‌ی ۹٫۴ آمدند؛ ۵۳ و ۵۴ **پیش از** ۵۲ اجرا می‌شوند — ردیف باید هنوز `pending` باشد.)
   //
@@ -1376,13 +1513,13 @@ async function main(): Promise<void> {
     await tSdk.admin.stepUp.request();
     await tSdk.admin.stepUp.verify({ code: "424242" });
 
-    // ── ★★ ۵۳: **محدودیتِ ثبت‌شده** — ردیفِ ادعاشده از پنل بسته نمی‌شود (بازبینیِ ۹٫۴) ──
+    // ── ★★ ۵۳: ردیفِ ادعاشده فقط از راهِ «ردِ ادعا» بسته می‌شود (ADR-075 §ب) ──
     //
-    // RUNBOOK می‌گفت «اگر پولش نیامد، با ابطالِ پرداخت ببندش». روی مسیرِ واقعی اندازه‌گیری شد:
-    // نمی‌شود. درگاه برای ردیفِ ادعاشده `gatewayError` می‌دهد ⇒ `failure_code` هرگز نوشته نمی‌شود
-    // ⇒ پله‌ی ۳ی ADR-056 دکمه را بسته نگه می‌دارد، و متنش («اول verify کن») راهی را نشان می‌دهد که
-    // هیچ‌وقت بازش نمی‌کند. ★ همان الگوی «WSِ باز» در `admin:access`: محدودیت assert می‌شود تا
-    // بی‌صدا عوض نشود — روزی که «ردِ ادعا» ساخته شد، این انتظار **برعکس** می‌شود، نه حذف.
+    // تا M6 این چک یک **محدودیت** را assert می‌کرد: پولی که نیامد هیچ راهِ بستنی نداشت. درگاه برای ردیفِ
+    // ادعاشده `gatewayError` می‌دهد ⇒ `failure_code` هرگز نوشته نمی‌شود ⇒ پله‌ی ۳ی ADR-056 دکمه‌ی ابطال را
+    // بسته نگه می‌دارد. ★ آن دو لایه **هنوز** همین‌جا سنجیده می‌شوند، چون هنوز درست‌اند و باید بمانند
+    // (ابطالِ مستقیمِ ادعاشده = پولِ پایای فردا روی فاکتورِ باطل)؛ چیزی که عوض شد این است که بعد از ردِ
+    // ادعا، هر دو لایه با همان دکمه‌های همیشگی بسته می‌شوند.
     //
     // ⚠️ **ردیف باید کهنه‌تر از سقفِ ۷۲ ساعت باشد**، وگرنه این چک چیزی را که ادعا می‌کند نمی‌سنجد:
     //    روی ردیفِ تازه، پله‌ی «جوان است» به‌تنهایی ۴۰۹ می‌دهد و برداشتنِ قاعده‌ی `failure_code` هم
@@ -1412,21 +1549,78 @@ async function main(): Promise<void> {
       originalRequestedAt,
     ]);
 
-    // لایه‌ی ۲ — ادعا **بعد از** پنجره: درگاه یک‌بار «پرداخت نشده» گفته (`failure_code` هست) ⇒ دکمه
-    //   **باز** است، ولی ابطال پیش از باطل‌کردن دوباره می‌پرسد و این‌بار «نمی‌دانم» می‌شنود ⇒ هیچ ابطالی.
-    const late = await tSdk.billing.checkout(teamId, { planCode: probePlan, period: "monthly", seats: 1 });
+    // لایه‌ی ۲ — ادعا **بعد از** پنجره: درگاه یک‌بار «پرداخت نشده» گفته (`failure_code` هست). تا M6 دکمه
+    //   **باز** بود و ابطال بی‌نتیجه (`unknown`)؛ حالا همان دلیلِ لایه‌ی ۱ را می‌گوید. ⊕ نگهبانِ پشتش — پرسشِ
+    //   تازه پیش از ابطال — در چکِ ۲ی `billing:transfer` مستقیم سنجیده می‌شود.
+    const late = await tSdk.billing.checkout(teamId, {
+      planCode: probePlan,
+      period: "monthly",
+      seats: 1,
+    });
     const lateAuthority = late.redirectUrl.slice(late.redirectUrl.lastIndexOf("/") + 1);
     await ageBack(late.paymentId);
     const lateVerify = await tSdk.admin.payments.verify(late.paymentId);
     await tSdk.billing.claimTransfer(lateAuthority, { ref: "ادعای-دیرهنگام", last4: null });
     const lateBlocked = (await tSdk.admin.payments.get(late.paymentId)).expireBlocked;
-    const lateExpire = await tSdk.admin.payments.expire(late.paymentId, { reason: "پول نیامد" });
+
+    // ── ردِ ادعا، از راهِ sdk: بدونِ step-up ⇒ ۴۲۸ · شماره‌ی نادرست ⇒ ۴۰۹ · درست ⇒ ادعا پاک، ردیف باز ──
+    const attempt = async (act: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        return await act();
+      } catch (e) {
+        return e;
+      }
+    };
+    const lateExpire = await attempt(() =>
+      tSdk.admin.payments.expire(late.paymentId, { reason: "پول نیامد" }),
+    );
+    const rejectLate = (claimedRef: string) =>
+      tSdk.admin.payments.rejectClaim(late.paymentId, { claimedRef, reason: "در صورت‌حساب نبود" });
+    const freshStepUp = await transferApp.db.query<{ step_up_verified_at: Date | null }>(
+      "UPDATE users u SET step_up_verified_at = NULL FROM users old WHERE u.id = $1 AND old.id = u.id RETURNING old.step_up_verified_at",
+      [verified.user!.id],
+    );
+    const rejectNoStepUp = await attempt(() => rejectLate("ادعای-دیرهنگام"));
+    await transferApp.db.query("UPDATE users SET step_up_verified_at = $2 WHERE id = $1", [
+      verified.user!.id,
+      freshStepUp.rows[0]!.step_up_verified_at,
+    ]);
+    const rejectStale = await attempt(() => rejectLate("شماره‌ای-که-دیگر-نیست"));
+    const claimAfterStale = (await tSdk.admin.payments.get(late.paymentId)).transfer?.claimedRef;
+    const rejected = await attempt(() => rejectLate("ادعای-دیرهنگام"));
+    const afterReject = await tSdk.admin.payments.get(late.paymentId);
+    const userSees = await tSdk.billing.transfer(lateAuthority);
+    // لایه‌ی ۲ بسته می‌شود: همان دکمه‌ی باز، این‌بار با پاسخِ روشنِ درگاه.
+    const closed = await attempt(() =>
+      tSdk.admin.payments.expire(late.paymentId, { reason: "بعد از ردِ ادعا" }),
+    );
+
+    // لایه‌ی ۱ بسته می‌شود: ردیفی که هرگز پاسخِ «پرداخت نشده» نگرفته — رد، بعد verify، بعد ابطال.
+    const stuck = await tSdk.billing.checkout(teamId, {
+      planCode: probePlan,
+      period: "monthly",
+      seats: 1,
+    });
+    await tSdk.billing.claimTransfer(
+      stuck.redirectUrl.slice(stuck.redirectUrl.lastIndexOf("/") + 1),
+      { ref: "ادعای-زودهنگام", last4: null },
+    );
+    await ageBack(stuck.paymentId);
+    await attempt(() =>
+      tSdk.admin.payments.rejectClaim(stuck.paymentId, {
+        claimedRef: "ادعای-زودهنگام",
+        reason: "نیامد",
+      }),
+    );
+    const stuckVerify = await tSdk.admin.payments.verify(stuck.paymentId);
+    const stuckClosed = await attempt(() =>
+      tSdk.admin.payments.expire(stuck.paymentId, { reason: "بعد از ردِ ادعا" }),
+    );
 
     check(
-      "53) ⚠️ محدودیتِ ثبت‌شده: ردیفِ **ادعاشده** از پنل باطل نمی‌شود — نه با دکمه‌ی بسته (۴۰۹)، نه با دکمه‌ی باز (unknown)",
+      "53) ★★ ردیفِ **ادعاشده** مستقیم باطل نمی‌شود، ولی با «ردِ ادعا» بسته می‌شود: ۴۲۸ بدونِ step-up · شماره‌ی کهنه ⇒ ۴۰۹ · بعدش هر دو لایه canceled",
       () => {
         paymentActionResult.parse(verifyClaimed);
-        paymentActionResult.parse(lateExpire);
         // ── لایه‌ی ۱ ──
         if (blockedBefore === null) throw new Error("دکمه‌ی ابطال روی ردیفِ ادعاشده‌ی بی‌پاسخ باز است");
         if (!(expireClaimed instanceof SdkError)) {
@@ -1440,17 +1634,49 @@ async function main(): Promise<void> {
         if (verifyClaimed.payment.failureCode !== null) {
           throw new Error(`verify روی ردیفِ ادعاشده failure_code نوشت: ${verifyClaimed.payment.failureCode}`);
         }
-        // ★ همان متن، بعد از همان کاری که متن می‌گوید بکن — یعنی راهنمای رابط بن‌بست است.
+        // ★ و راهنما کاری را می‌گوید که واقعاً راه را باز می‌کند؛ تا M6 می‌گفت «اول verify کن»، که بن‌بست بود.
+        if (!blockedBefore.includes("رد کن"))
+          throw new Error(`راهنما بن‌بست است: «${blockedBefore}»`);
         if (blockedAfter !== blockedBefore) {
           throw new Error(`verify مانع را عوض کرد: «${String(blockedBefore)}» → «${String(blockedAfter)}»`);
         }
         // ── لایه‌ی ۲ ──
-        if (lateVerify.outcome !== "notPaid") throw new Error(`verifyِ بی‌ادعا: ${lateVerify.outcome}`);
-        if (lateBlocked !== null) throw new Error(`دکمه باید باز می‌بود: «${lateBlocked}»`);
-        if (lateExpire.outcome !== "unknown") throw new Error(`ابطال: ${lateExpire.outcome}`);
-        if (lateExpire.payment.status !== "pending") {
-          throw new Error(`ردیفِ ادعاشده بسته شد: ${lateExpire.payment.status}`);
+        if (lateVerify.outcome !== "notPaid")
+          throw new Error(`verifyِ بی‌ادعا: ${lateVerify.outcome}`);
+        if (lateBlocked !== blockedBefore)
+          throw new Error(`دو لایه دو دلیل دادند: «${String(lateBlocked)}»`);
+        // ── ردِ ادعا ──
+        const expectError = (e: unknown, status: number, code: string): void => {
+          if (!(e instanceof SdkError)) throw new Error(`${code}: خطا نداد — ${JSON.stringify(e)}`);
+          if (e.status !== status || e.code !== code)
+            throw new Error(`انتظار ${code}: ${e.status}/${e.code}`);
+        };
+        expectError(lateExpire, 409, "INVALID_TRANSITION");
+        expectError(rejectNoStepUp, 428, "STEP_UP_REQUIRED");
+        expectError(rejectStale, 409, "CONFLICT");
+        if (claimAfterStale !== "ادعای-دیرهنگام")
+          throw new Error(`ردِ کهنه ادعا را عوض کرد: ${String(claimAfterStale)}`);
+        if (rejected instanceof Error) throw rejected;
+        if (paymentActionResult.parse(rejected).payment.status !== "pending")
+          throw new Error("رد ردیف را بست");
+        if (afterReject.transfer?.claimedRef !== null || afterReject.transfer.claimedAt !== null) {
+          throw new Error("ادعا پاک نشد");
         }
+        if (userSees.state === "claimed" || userSees.claimedRef !== null) {
+          throw new Error(`صفحه‌ی کاربر هنوز ادعا را نشان می‌دهد: ${userSees.state}`);
+        }
+        for (const [name, result] of [
+          ["لایه‌ی ۲", closed],
+          ["لایه‌ی ۱", stuckClosed],
+        ] as const) {
+          if (result instanceof Error) throw new Error(`${name}: ${result.message}`);
+          const { outcome, payment } = paymentActionResult.parse(result);
+          if (outcome !== "expired" || payment.status !== "canceled") {
+            throw new Error(`${name} بسته نشد: ${outcome}/${payment.status}`);
+          }
+        }
+        if (stuckVerify.outcome !== "notPaid")
+          throw new Error(`verifyِ بعد از رد: ${stuckVerify.outcome}`);
       },
     );
 
@@ -1561,22 +1787,24 @@ async function main(): Promise<void> {
     if (invoiceId !== null) {
       await transferApp.db.query("DELETE FROM invoices WHERE id = $1", [invoiceId]);
     }
-    // ردیفِ دومِ چکِ ۵۳ (ادعای دیرهنگام) — همان قاعده: هیچ ردیفی جا نمی‌مانَد.
-    await transferApp.db.query("DELETE FROM audit_logs WHERE target_id = $1", [late.paymentId]);
+    // دو ردیفِ دیگرِ چکِ ۵۳ (ادعای دیرهنگام و زودهنگام) — همان قاعده: هیچ ردیفی جا نمی‌مانَد.
+    for (const id of [late.paymentId, stuck.paymentId]) {
+      await transferApp.db.query("DELETE FROM audit_logs WHERE target_id = $1", [id]);
+      const gone = await transferApp.db.query<{ invoice_id: string | null }>(
+        "DELETE FROM payments WHERE id = $1 RETURNING invoice_id",
+        [id],
+      );
+      if (gone.rows[0]?.invoice_id) {
+        await transferApp.db.query("DELETE FROM invoices WHERE id = $1", [gone.rows[0].invoice_id]);
+      }
+    }
     // ⚠️ و ردیف‌هایی که چکِ ۵۴ **فقط وقتی قرمز است** می‌نویسد (verify/ابطالِ ردیفِ mock که نباید رد می‌شد).
     //    در ۹٫۴ دیده شد: با شکستنِ عمدیِ `assertGatewayMatches` همین ردیف‌ها ماندند و **اجرای بعدی** را روی
     //    چکِ ۲۴ قرمز کردند — یک چکِ قرمز نباید اجرای بعدی را هم آلوده کند.
-    await transferApp.db.query(
-      "DELETE FROM audit_logs WHERE target_id = $1 AND created_at >= $2",
-      [first.paymentId, blockStartedAt],
-    );
-    const lateInv = await transferApp.db.query<{ invoice_id: string | null }>(
-      "DELETE FROM payments WHERE id = $1 RETURNING invoice_id",
-      [late.paymentId],
-    );
-    if (lateInv.rows[0]?.invoice_id) {
-      await transferApp.db.query("DELETE FROM invoices WHERE id = $1", [lateInv.rows[0].invoice_id]);
-    }
+    await transferApp.db.query("DELETE FROM audit_logs WHERE target_id = $1 AND created_at >= $2", [
+      first.paymentId,
+      blockStartedAt,
+    ]);
     await transferApp.db.query("UPDATE plans SET is_active = false WHERE code = $1", [probePlan]);
     // ⚠️⚠️ **حالتِ مشترک باید دقیقاً به جای اولش برگردد.** این بلوک `is_staff`، step-up، ردیف‌های
     //    ممیزیِ step-up و چالشِ OTP را دست می‌زند؛ اگر برنگردند، **اجرای بعدیِ همین اسکریپت**

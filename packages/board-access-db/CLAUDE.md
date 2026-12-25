@@ -16,6 +16,9 @@
 3. ★★ **DP-4 در همین کوئری است:** `hasValidLink` فقط وقتی true است که گرنتِ کاربر با `link_token_hash`ِ
    **فعلیِ** بورد بخواند (ابطالِ خودکار). اگر این را دست زدی، هم api هم realtime را با هم می‌سنجی.
 
+4. ★ **سه خواننده، یک SQL** (M7 فاز ۶): `read` (یک نفر، یک بورد)، `readBoardAccesses` (یک نفر، چند بورد) و `listBoardAudience` (یک بورد، همه‌ی نامزدها) از
+   همان `accessColumns`/`accessJoins` می‌سازند. ⚠️ `listBoardAudience` فهرستِ **نامزدهاست**: تصمیم همچنان با `effectiveBoardRole` است.
+
 ## دستورات
 
 ```bash

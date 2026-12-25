@@ -24,7 +24,13 @@ export type {
   MemoryBoardAccessReader,
 } from "./board-authority.ts";
 
-export { RefreshError, startSession, rotateSession, createMemorySessionStore } from "./refresh.ts";
+export {
+  RefreshError,
+  startSession,
+  rotateSession,
+  endSession,
+  createMemorySessionStore,
+} from "./refresh.ts";
 export type { SessionStore, SessionRecord, RefreshConfig, RotateResult } from "./refresh.ts";
 
 export {

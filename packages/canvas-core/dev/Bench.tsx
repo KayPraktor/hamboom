@@ -1,13 +1,9 @@
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useCallback, useRef, useState } from "react";
 
-import {
-  createShape,
-  createSticky,
-  createText,
-  HamboomCanvas,
-  toExcalidraw,
-} from "@hamboom/canvas-core";
+import { HamboomCanvas } from "@hamboom/canvas-core";
+
+import { buildScene } from "./bench-scene";
 
 /**
  * صفحه‌ی بنچمارکِ کارایی — گام ۵٫۴.
@@ -35,48 +31,6 @@ interface BenchResult {
   worstFrameAtMs: number; // زمانِ بدترین فریم از شروع
   warmupSlow: number; // فریمِ کند در ۵۰۰ms اول
   steadySlow: number; // فریمِ کند بعد از ۵۰۰ms
-}
-
-/** ~`target` عنصرِ صحنه بساز — ترکیبِ استیکی/شکل/متن برای بارِ رندرِ واقع‌گرایانه. */
-function buildScene(target: number): unknown[] {
-  const els: unknown[] = [];
-  const cols = Math.ceil(Math.sqrt(target));
-  const GX = 200;
-  const GY = 150;
-  let i = 0;
-  while (els.length < target) {
-    const x = (i % cols) * GX - (cols * GX) / 2;
-    const y = Math.floor(i / cols) * GY - 500;
-    const kind = i % 4;
-    if (kind === 0) {
-      createSticky({ x, y, text: `یادداشت ${i}`, authorId: "bench" }).elements.forEach((e) =>
-        els.push(toExcalidraw(e)),
-      );
-    } else if (kind === 1) {
-      createShape({
-        shape: "rectangle",
-        x,
-        y,
-        width: 140,
-        height: 90,
-        text: `کارت ${i}`,
-        authorId: "bench",
-      }).elements.forEach((e) => els.push(toExcalidraw(e)));
-    } else if (kind === 2) {
-      createShape({
-        shape: "ellipse",
-        x,
-        y,
-        width: 110,
-        height: 110,
-        authorId: "bench",
-      }).elements.forEach((e) => els.push(toExcalidraw(e)));
-    } else {
-      els.push(toExcalidraw(createText({ x, y, text: `متنِ آزاد ${i}`, authorId: "bench" })));
-    }
-    i++;
-  }
-  return els;
 }
 
 function ResultRow({ label, value }: { label: string; value: string }) {

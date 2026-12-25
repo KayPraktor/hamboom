@@ -14,8 +14,8 @@ export interface SessionValue {
   teams: Team[];
   /** بعد از `verifyOtp` صدا زده می‌شود: `me` را می‌گیرد و نشست را برقرار می‌کند. */
   establish: () => Promise<void>;
-  /** خروج — توکنِ حافظه‌ای پاک، وضعیت anonymous. */
-  signOut: () => void;
+  /** خروج: نشست در سرور بسته و صفحه از نو باز می‌شود. اگر به سرور نرسید **خطا می‌دهد**. */
+  signOut: () => Promise<void>;
 }
 
 export const SessionContext = createContext<SessionValue | null>(null);

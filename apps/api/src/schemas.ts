@@ -1,3 +1,4 @@
+import type { ApiErrorCode } from "@hamboom/shared-types";
 import type { z } from "zod";
 
 import { HttpError } from "./errors.ts";
@@ -10,7 +11,10 @@ import { HttpError } from "./errors.ts";
 export {
   addBoardMemberBody,
   checkoutBody,
+  commentTextBody,
   createBoardBody,
+  createBoardVersionBody,
+  createCommentThreadBody,
   createFolderBody,
   createInviteBody,
   createTeamBody,
@@ -23,6 +27,7 @@ export {
   patchMeBody,
   patchTeamBody,
   putAccessBody,
+  readMentionsBody,
   resolveLinkBody,
   zarinpalCallbackQuery,
 } from "@hamboom/shared-types";
@@ -30,9 +35,13 @@ export {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** پارامترِ مسیر را UUID می‌سنجد یا `VALIDATION_ERROR` — وگرنه کوئریِ `uuid` روی PG می‌ترکد (۵۰۰). */
-export function assertUuid(value: string, label = "شناسه"): void {
+export function assertUuid(
+  value: string,
+  label = "شناسه",
+  code: ApiErrorCode = "VALIDATION_ERROR",
+): void {
   if (!UUID_RE.test(value)) {
-    throw new HttpError(400, "VALIDATION_ERROR", `${label} باید UUID باشد.`);
+    throw new HttpError(400, code, `${label} باید UUID باشد.`);
   }
 }
 

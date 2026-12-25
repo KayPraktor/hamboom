@@ -3,7 +3,8 @@
 > **وضعیت: M5 تحویل شد (فاز ۰ تا ۱۰)** — ایمیج، CI، سخت‌سازیِ راز، رصدپذیری، انتخابِ
 > رهبر، **دوامِ داده**، **نگهداشت**، **لبه‌ی TLS + سقفِ نرخ**، و نیمه‌ی کلاینتِ ADR-006.
 > این فایل «چطور چیده شده و بالا می‌آید» را می‌گوید؛ **رویه‌ها** (استقرار، rollback، بازیابی،
-> «چه کنم اگر…») در [`RUNBOOK.md`](RUNBOOK.md). ⏳ هیچ‌کدام هنوز روی VMِ آروان اجرا نشده.
+> «چه کنم اگر…») در [`RUNBOOK.md`](RUNBOOK.md). ✅ همه‌ی آن‌ها در M7 فاز ۷ روی یک ماشینِ مجازیِ خالی اجرا شدند؛
+> آنچه ماشینِ تمرین نمی‌تواند نشان دهد در RUNBOOK §۸ است.
 
 | مسیر | چیست |
 |---|---|
@@ -80,11 +81,10 @@ docker compose -f infra/docker/docker-compose.prod.yml --env-file .env.productio
 ★★ **مسیرِ `ZARINPAL_CALLBACK_URL` باید دقیقاً `/billing/zarinpal/callback` باشد** —
 `registerBillingRoutes` وگرنه در **بوت** می‌شکند (اثبات‌شده در همین ایمیج، exit 1).
 
-⛔ **`APP_ENV=production` هنوز یک بلاک‌کننده دارد — و فقط یکی.** ✅ گیتِ پیامک با
-`SMS_PROVIDER=smsir` باز شد (M5 فازِ ۴٫۵)، پس آنچه می‌مانَد `assertGatewayAllowed` است:
-تا تاییدِ حسابِ زرین‌پال و `ZARINPAL_MERCHANT_ID`، production بالا نمی‌آید. اثبات‌شده با
-چهار حالتِ بوت — با `smsir` خطا حالا `GatewayNotAllowedError` است، نه پیامک.
-★ تا آن‌وقت **`APP_ENV=staging` کاملاً کار می‌کند** و کلِ استک رویش اثبات شده است.
+✅ **`APP_ENV=production` بالا می‌آید** (M7 گام ۷٫۳، ماشینِ تمرین): با `SMS_PROVIDER=smsir` و `PAYMENT_PROVIDER=card_transfer` و مقصدِ معتبر،
+و یک خریدِ کاملِ کارت‌به‌کارت رویش انجام شد. با درگاه یا پیامکِ ساختگی همچنان بالا **نمی‌آید** (`GatewayNotAllowedError` /
+`SmsProviderNotAllowedError`). ⏳ روشن‌کردنش برای پولِ واقعی منتظرِ چکِ حقوقی/مالیاتی است ([ADR-070](../ARCHITECTURE_DECISIONS.md#adr-070)).
+★ تا آن‌وقت **`APP_ENV=staging` کاملاً کار می‌کند**. گام‌های رفتن از یکی به دیگری: RUNBOOK §۱٫۶.
 
 ★★ **و سه گاردِ دیگر روی خودِ پیکربندی** ([`production-guards.ts`](../packages/config/src/production-guards.ts)):
 رازِ ضعیف · دیتابیسِ **دورِ** بدونِ SSL · و متغیرهای dev-only (`RT_DEV_JWT_SECRET`،
@@ -102,6 +102,13 @@ C="docker compose -f infra/docker/docker-compose.prod.yml --env-file .env.produc
 
 # migration دستی (در `up` خودکار است)
 $C run --rm migrate
+
+# قالب‌های آماده (M7 فاز ۴، در `up` خودکار است؛ دوباره‌اجرا بی‌اثر) — فقط اگر انبار هنگامِ استقرار جواب نداده بود
+$C run --rm templates
+
+# نسخه‌ی خودکارِ بوردها — از cronِ خودِ VM، هر شب پیش از پشتیبان (M7 فاز ۵)
+$C --profile ops run --rm auto-version
+$C --profile ops run --rm auto-version node scripts/purge-versions.ts   # نسخه‌های منقضی، فقط گزارش
 
 # آشتی‌دهیِ پرداخت — از cronِ خودِ VM
 $C --profile ops run --rm reconcile
@@ -147,7 +154,7 @@ $C --profile ops run --rm sweep-orphans node scripts/sweep-orphans.ts --delete
 
 ⚠️ **فقط این ورودی‌ها از `scripts/` در ایمیج پشتیبانی می‌شوند** — `migrate.ts`،
 `billing-reconcile.ts`، `backup-db.ts`، `backup-storage.ts`، `backup-all.ts`، `restore-drill.ts`،
-`restore-storage.ts`، `sweep-orphans.ts`، `purge-deleted.ts`، `admin-grant-staff.ts` و `purge-audit.ts` (به‌همراهِ کمکی‌هایشان). بقیه ابزارِ dev/CI اند و وابستگی‌هایشان در نصبِ `--prod` نیستند.
+`restore-storage.ts`، `sweep-orphans.ts`، `purge-deleted.ts`، `admin-grant-staff.ts`، `purge-audit.ts`، `templates-publish.ts`، `boards-auto-version.ts` و `purge-versions.ts` (به‌همراهِ کمکی‌هایشان). بقیه ابزارِ dev/CI اند و وابستگی‌هایشان در نصبِ `--prod` نیستند.
 ★ فهرست در `PRODUCTION_SCRIPTS`ِ [`check-workspace-deps.ts`](../scripts/check-workspace-deps.ts)
 است و گیتِ `deps` جداافتادنش از Dockerfile را قرمز می‌کند.
 
@@ -189,7 +196,7 @@ pnpm infra:ship -- --to=root@<IP> --base          # + postgres/redis، اگر VM
 | نیست | `staging` | ۸۰ http با هشدارِ بلند در لاگ — فقط برای staging/لوکال |
 | نیست | `production` | **کانتینر بالا نمی‌آید** (exit 1) — همان الگوی گاردهای بوتِ api |
 
-⏳ «**آروان یا certbot**» تصمیمِ روزِ استقرار است و از این شبکه اندازه‌گیری نشده. هر دو
+«**آروان یا certbot**» تصمیمِ روزِ استقرار است؛ اولین استقرار (۱۴۰۵/۰۷/۰۳) با certbot رفت. هر دو
 همین دو فایل را می‌سازند:
 
 ```bash
@@ -216,9 +223,9 @@ production بدونِ گواهی exit 1) و همان سه حالت **در CI** �
 ⚠️ **سقفِ نرخِ لبه و CGNAT.** کلید IP است و در ایران یک IP می‌تواند یک اداره یا صدها مشترکِ
 موبایل باشد؛ عددها عمداً سخاوتمندند و دلیلشان در [`zones.conf`](nginx/zones.conf) است.
 سقفِ سخت‌تر فقط روی `/auth/otp` است (پیامک می‌فرستد)، نه روی `/auth` (که `refresh`ش را هر
-بارگذاریِ SPA می‌زند). ⏳ `RATE_LIMIT_OTP_MAX=5` در دقیقه به‌ازای هر IP **در api** زیرِ CGNAT
-تنگ است — عددِ تولیدی تصمیمِ مالک است (هزینه‌ی پیامک در برابرِ ورودِ هم‌زمانِ یک اداره)؛
-سنجه‌اش ۴۲۹های `/auth/otp/request` در لاگ است.
+بارگذاریِ SPA می‌زند). ✅ دو سقفِ **خودِ api** هم به‌ازای IP‌اند و مالک عددشان را بعد از
+بارِ M7 ۷٫۵ تعیین کرد: `RATE_LIMIT_MAX=1500` در دقیقه (اداره‌ی ۵۰ نفره) و `RATE_LIMIT_OTP_MAX=10` پیامک در دقیقه. با ۱۰۰ و ۵ِ قبلی دو سه نفر
+پشتِ یک IP سقف را پر می‌کردند. سنجه‌شان ۴۲۹های api در لاگ است.
 
 ---
 
@@ -248,7 +255,7 @@ pnpm infra:check-proxy -- --write   # بازتولید بعد از افزودن�
 | ✅ **آشتی‌دهیِ بازه‌ای** | هر نود تایمرِ خودش را دارد | **حل شد** — advisory lock ([ADR-060](../ARCHITECTURE_DECISIONS.md#adr-060))؛ فقط یک نود sweep می‌کند |
 | ✅ **`Idempotency-Key`ِ پرداخت** | میان‌افزارِ حافظه‌ای نود B کلیدِ نود A را نمی‌شناسد | ★★ **درستی از قبل امن بود** — یکتاییِ `payments_idem_uq` در **دیتابیس**، نه میان‌افزار. و شکافِ باقی‌مانده (۵۰۰ی بازنده‌ی هم‌زمان) در فاز ۶ بسته شد |
 | ⚠️ **`Idempotency-Key`ِ بقیه‌ی POSTها** | دو کلیکِ هم‌زمان روی دو نود ⇒ **دو بورد/تیم/فولدر** | **باگِ کاربری، نه فساد داده.** پول درگیر نیست. رفع = ذخیره‌ی مشترک (Redis) |
-| ⚠️ **سقفِ نرخ** (`@fastify/rate-limit`، حافظه‌ای) | هر نود جدا می‌شمارد ⇒ سقفِ موثر **N برابر** | **تضعیفِ حفاظت.** `RATE_LIMIT_OTP_MAX=5` با ۳ نود یعنی ۱۵ پیامک — هم هزینه، هم سطحِ enumeration |
+| ⚠️ **سقفِ نرخ** (`@fastify/rate-limit`، حافظه‌ای) | هر نود جدا می‌شمارد ⇒ سقفِ موثر **N برابر** | **تضعیفِ حفاظت.** `RATE_LIMIT_OTP_MAX=10` با ۳ نود یعنی ۳۰ پیامک — هم هزینه، هم سطحِ enumeration |
 
 ⇒ **شرطِ نودِ دوم:** هر دو موردِ ⚠️ باید به یک ذخیره‌ی مشترک بروند. تا آن‌وقت `web` تنها
 درِ ورودی است و **یک** نودِ api/realtime پشتش می‌ایستد.
@@ -262,8 +269,8 @@ pnpm infra:check-proxy -- --write   # بازتولید بعد از افزودن�
 
 | چه چیزی | کجا |
 |---|---|
-| انتخابِ منبعِ گواهی (آروان یا certbot) | روزِ استقرار — nginx به هر دو بی‌اعتناست (ADR-064)؛ فقط دو فایل |
+| منبعِ گواهی | پنلِ آروان یا certbot (RUNBOOK §۱٫۲ث)؛ nginx فقط دو فایل می‌خواهد و به منبعش بی‌اعتناست (ADR-064) |
 | CDN جلوی WebSocket | باید از VM اندازه گرفته شود؛ پیشنهاد: WS مستقیم روی VM، CDN فقط جلوی فایلِ ایستا |
 | CSP | بومِ Excalidraw استایلِ inline/workerِ blob: دارد — فقط با E2E در مرورگر تنظیم می‌شود |
-| بازیابیِ Object Storage | ✅ M6 فاز ۲: `restore-storage` (۶ چک، خودآزمون با ۶ شکستنِ عمدی) — [`RUNBOOK §۴٫۱`](RUNBOOK.md)؛ ✅ `--to-live` در تمرینِ حادثه‌ی ترکیبی روی استکِ productionِ محلی اجرا شد (۱۴۰۵/۰۷/۱۷)؛ ⏳ روی داده‌ی واقعیِ VM هنوز نه |
+| بازیابیِ Object Storage | ✅ M6 فاز ۲: `restore-storage` (۶ چک، خودآزمون با ۶ شکستنِ عمدی) — [`RUNBOOK §۴٫۱`](RUNBOOK.md)؛ ✅ `--to-live` دو بار در تمرینِ حادثه‌ی ترکیبی اجرا شد (۱۴۰۵/۰۷/۱۷ و، روی ماشینِ تمرین، ۱۴۰۵/۱۰/۰۴) |
 

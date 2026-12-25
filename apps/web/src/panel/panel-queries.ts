@@ -5,10 +5,12 @@ import type {
   ReconcileRequest,
   RefundRequest,
   TransferApproveRequest,
+  TransferRejectRequest,
 } from "@hamboom/shared-types";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
+import { isStepUpRequired } from "./step-up.ts";
 
 /**
  * hookهای پنلِ ادمین — M6 فاز ۳. همه روی `sdk.admin.*`؛ کلیدها با پیشوندِ `["admin", …]` تا
@@ -170,6 +172,25 @@ export function useApproveTransfer(id: string) {
   return usePaymentMutation(id, (body: TransferApproveRequest) =>
     api.admin.payments.approveTransfer(id, body),
   );
+}
+
+/**
+ * ردِ ادعا (ADR-075) — برخلافِ بقیه، **شکستش هم** جزئیات را باطل می‌کند: ۴۰۹ یعنی کاربر شماره‌اش را عوض
+ * کرده، و اگر صفحه شماره‌ی کهنه را نگه دارد اپراتور دوباره همان را می‌فرستد و دوباره ۴۰۹ می‌گیرد.
+ *
+ * ⚠️ ولی ۴۲۸ **نه**: آن‌جا هنوز هیچ شماره‌ای سنجیده نشده. اگر صفحه پشتِ فرمِ کد بی‌صدا تازه شود، کلیکِ بعدی
+ * شماره‌ای را رد می‌کند که اپراتور هرگز در صورت‌حساب نگشته — E2Eِ `transfer.spec.ts` همین را گرفت.
+ */
+export function useRejectClaim(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: TransferRejectRequest) => api.admin.payments.rejectClaim(id, body),
+    onSettled: (_data, error) => {
+      if (isStepUpRequired(error)) return;
+      void qc.invalidateQueries({ queryKey: adminPaymentKey(id) });
+      void qc.invalidateQueries({ queryKey: ["admin", "payments", "list"] });
+    },
+  });
 }
 
 /**

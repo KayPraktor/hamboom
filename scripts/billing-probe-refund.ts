@@ -119,8 +119,8 @@ async function ensurePlan(pool: pg.Pool, priceRial = 1_990_000): Promise<string>
   const code = "probe_refund";
   await pool.query(
     `INSERT INTO plans (code, name, description, price_monthly_rial, price_yearly_rial,
-                        max_members, max_boards, max_storage_bytes, features, is_active, sort_order)
-     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', $2, $3, 10, -1, 1073741824, '[]'::jsonb, true, 97)
+                        max_members, max_boards, max_storage_bytes, version_retention_days, features, is_active, sort_order)
+     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', $2, $3, 10, -1, 1073741824, 7, '[]'::jsonb, true, 97)
      ON CONFLICT (code) DO UPDATE SET is_active = true, price_monthly_rial = $2`,
     [code, priceRial, priceRial * 10],
   );

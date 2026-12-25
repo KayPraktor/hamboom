@@ -1,4 +1,4 @@
-import { formatJalaliShort } from "@hamboom/i18n";
+import { formatJalaliShort, toPersianDigits } from "@hamboom/i18n";
 import type { TeamMember } from "@hamboom/shared-types";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { errorMessage } from "../api/error-message.ts";
 import { useSession } from "../auth/session-context.ts";
 import { normalizePhone } from "../auth/validate.ts";
+import { LinkField } from "../LinkField.tsx";
 import { ASSIGNABLE_TEAM_ROLES, TEAM_ROLE_FA, type AssignableTeamRole } from "./role-labels.ts";
 import {
   useCreateInvite,
@@ -60,7 +61,14 @@ export function TeamPage() {
         )}
       </div>
 
-      {canManage && <InviteForm teamId={teamId} />}
+      {team.data.planCode === "personal" ? (
+        <p className="field-hint">
+          فضای شخصی فقط برای خودِ توست. برای کار با دیگران از داشبورد یک تیم بساز و آن‌جا دعوتشان
+          کن.
+        </p>
+      ) : (
+        canManage && <InviteForm teamId={teamId} />
+      )}
 
       <section className="members">
         <h2>اعضا</h2>
@@ -197,7 +205,7 @@ function InviteForm({ teamId }: { teamId: string }) {
           ))}
         </select>
         <button className="btn btn--primary" type="submit" disabled={createInvite.isPending}>
-          {createInvite.isPending ? "…" : "دعوت"}
+          {createInvite.isPending ? "…" : "ساختِ لینکِ دعوت"}
         </button>
       </form>
       {error !== null && (
@@ -206,9 +214,17 @@ function InviteForm({ teamId }: { teamId: string }) {
         </p>
       )}
       {createInvite.data?.token !== undefined && (
-        <p className="invite__link">
-          لینکِ دعوت (فقط dev): <code>/invite/{createInvite.data.token}</code>
-        </p>
+        <div className="invite__link">
+          <LinkField
+            key={createInvite.data.token}
+            link={`${window.location.origin}/invite#${createInvite.data.token}`}
+            label="لینکِ دعوت"
+          />
+          <p className="field-hint">
+            این لینک را خودت برای صاحبِ {toPersianDigits(createInvite.variables?.phone ?? "")}{" "}
+            بفرست؛ هم‌بوم پیامکی نمی‌فرستد. فقط با همان شماره، یک بار و تا ۷ روز کار می‌کند.
+          </p>
+        </div>
       )}
     </section>
   );

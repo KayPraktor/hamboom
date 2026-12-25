@@ -16,6 +16,7 @@ import {
   stepUpVerifyRequest,
   suspendRequest,
   transferApproveRequest,
+  transferRejectRequest,
   type AdminMe,
   type AdminPaymentDetail,
   type AdminPaymentSummary,
@@ -63,7 +64,7 @@ import {
   settleLocked,
   settlePayment,
 } from "../services/billing.ts";
-import { approveTransfer, type CardTransferSettings } from "../services/card-transfer.ts";
+import { approveTransfer, rejectClaim, type CardTransferSettings } from "../services/card-transfer.ts";
 import { applyExpiry, runReconcile, type ReconcilePolicy } from "../services/reconcile.ts";
 import {
   classifyQuery,
@@ -575,7 +576,8 @@ export function registerAdminPaymentRoutes(app: FastifyInstance, deps: AdminPaym
         // ★ نردبان **دوباره زیرِ قفل** سنجیده می‌شود، نه فقط برای رنگِ دکمه: بینِ بازشدنِ صفحه و کلیک،
         //   ردیف می‌تواند تسویه شده باشد.
         const row = await tx.query<ExpireCandidate>(
-          "SELECT status, authority, failure_code, requested_at FROM payments WHERE id = $1",
+          `SELECT status, authority, failure_code, requested_at, transfer_claimed_at, transfer_approved_at
+             FROM payments WHERE id = $1`,
           [id],
         );
         const blocked = expireBlockedReason(
@@ -659,6 +661,28 @@ export function registerAdminPaymentRoutes(app: FastifyInstance, deps: AdminPaym
       const message =
         outcome.kind === "notPaid" || outcome.kind === "unknown" ? outcome.message : null;
       return { outcome: outcome.kind, message, payment: await summaryAfter(deps.pool, id) };
+    },
+  );
+
+  // ── ردِ ادعا (ADR-075 §ب): پولی جابه‌جا نمی‌شود و ردیف باز می‌مانَد، ولی ادعای یک مشتری پاک می‌شود ──
+  app.post(
+    "/admin/payments/:id/reject-claim",
+    { preHandler: stepUp, config: audited("payment.rejectClaim") },
+    async (req): Promise<PaymentActionResult> => {
+      const id = paymentIdParam(req);
+      const settings = deps.transfer;
+      if (settings === null) {
+        throw new HttpError(409, "INVALID_TRANSITION", "این نصب پرداختِ کارت‌به‌کارت ندارد.");
+      }
+      const { claimedRef, reason } = parseBody(transferRejectRequest, req.body);
+      await withTransaction(deps.pool, async (tx) =>
+        rejectClaim(tx, { settings, actor: auditActor(req) }, { paymentId: id, claimedRef, reason }),
+      );
+      return {
+        outcome: "notPaid",
+        message: "ادعا رد شد. پرداخت باز مانده و کاربر می‌تواند دوباره اعلام کند.",
+        payment: await summaryAfter(deps.pool, id),
+      };
     },
   );
 
@@ -747,6 +771,7 @@ export function registerAdminPaymentRoutes(app: FastifyInstance, deps: AdminPaym
             expired: report.expired,
             adopted: report.adopted,
             orphans: report.orphans,
+            awaitingStaff: report.awaitingStaff,
             errors: report.errors.length,
           },
         }),
@@ -762,6 +787,7 @@ export function registerAdminPaymentRoutes(app: FastifyInstance, deps: AdminPaym
         orphans: report.orphans,
         adopted: report.adopted,
         subscriptionsEnded: report.subscriptionsEnded,
+        awaitingStaff: report.awaitingStaff,
         errors: report.errors,
       };
     },

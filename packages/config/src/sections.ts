@@ -340,11 +340,16 @@ export type ProxyTrustEnv = z.infer<typeof proxyTrustEnvSchema>;
  *
  * ⚠️ store پیش‌فرض **حافظه‌ای** است (تک‌نود). چندنودی → Redis (فاز بعد). سقفِ OTP سخت‌تر است چون
  * درخواستِ OTP پیامک می‌فرستد (هزینه) و سطحِ حمله‌ی enumeration/spam دارد.
+ *
+ * ★ عددها مالِ **یک IP**‌اند، نه یک کاربر، و در ایران یک IP معمولاً یک اداره است (CGNAT). با ۱۰۰ در دقیقه
+ *   دو سه نفر پشتِ یک IP سقف را پر می‌کردند و ورود و باز شدنِ بورد برای همه‌شان از کار می‌افتاد؛ تصمیمِ
+ *   مالک بعد از بارِ M7 ۷٫۵: ۱۵۰۰ (یک اداره‌ی ۵۰ نفره، هر نفر ۳۰ درخواست در دقیقه) و ۱۰ پیامک. سقفِ «سیل»
+ *   پیش از این است، در لبه: `infra/nginx/zones.conf`.
  */
 export const rateLimitEnvSchema = z.object({
-  RATE_LIMIT_MAX: envInt(100),
+  RATE_LIMIT_MAX: envInt(1500),
   RATE_LIMIT_WINDOW_SECONDS: envInt(60),
-  RATE_LIMIT_OTP_MAX: envInt(5),
+  RATE_LIMIT_OTP_MAX: envInt(10),
 });
 export type RateLimitEnv = z.infer<typeof rateLimitEnvSchema>;
 

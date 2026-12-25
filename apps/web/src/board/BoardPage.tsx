@@ -5,6 +5,7 @@ import {
   type DrawStrokeOutbound,
   type DrawTool,
   fromExcalidraw,
+  getKind,
   HamboomCanvas,
   type HamboomCanvasProps,
   type HbShapeKind,
@@ -19,6 +20,7 @@ import {
   Toolbar,
   toolForShortcut,
   type ToolId,
+  viewportCoordsToSceneCoords,
   ZoomControl,
   zoomAroundCenter,
   zoomStep,
@@ -39,9 +41,11 @@ import {
   YjsSyncAdapter,
 } from "@hamboom/canvas-sync";
 import { t } from "@hamboom/i18n";
-import type { HbElement, HbStickyColor } from "@hamboom/shared-types";
-import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { SdkError } from "@hamboom/sdk";
+import type { BoardVersion, CommentAnchor, HbElement, HbStickyColor } from "@hamboom/shared-types";
+import { readDocument } from "@hamboom/ydoc-schema";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { type ChangeEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 
@@ -49,16 +53,37 @@ import { api } from "../api/client.ts";
 import { errorMessage } from "../api/error-message.ts";
 import { useSession } from "../auth/session-context.ts";
 import { useRenameBoard, useTrashBoard } from "../dashboard/boards-queries.ts";
+import { MentionsLink } from "../mentions/MentionsLink.tsx";
 import { createApiAssetTransport } from "./asset-transport.ts";
+import { threadsKey, useBoardThreads } from "./board-comments.ts";
+import { downloadBoard } from "./board-export.ts";
+import { restoreChanges } from "./board-versions.ts";
 import { BoardMenu } from "./BoardMenu.tsx";
+import { anchorAt, anchorPoint, elementsById } from "./comment-anchor.ts";
+import { type CommentNews, createCommentNews } from "./comment-news.ts";
+import { CommentPanel } from "./CommentPanel.tsx";
+import { CommentPins } from "./CommentPins.tsx";
+import { ExportPanel, type ExportPanelProps } from "./ExportPanel.tsx";
 import { createGestureTracker } from "./gesture-tracker.ts";
 import { colorForId } from "./presence-color.ts";
+import { createSceneSignal } from "./scene-signal.ts";
+import { SharePanel } from "./SharePanel.tsx";
+import { VersionPreview, type VersionPreviewProps } from "./VersionPreview.tsx";
+import { VersionsPanel } from "./VersionsPanel.tsx";
 
 /** دسته‌ی undoِ Yjs (از getterِ `adapter.undo`) — بدونِ importِ تایپِ جدا، از خودِ adapter مشتق می‌شود. */
 type UndoScope = NonNullable<YjsSyncAdapter["undo"]>;
 
 /** نوعِ apiِ موتور — از خودِ propِ `onReady` مشتق می‌شود (نه تعریفِ موازی). */
 type CanvasApi = Parameters<NonNullable<HamboomCanvasProps["onReady"]>>[0];
+
+/**
+ * جای کنترل‌های شناور، تا «نمایشِ همه» چیزی را زیرشان نبرد: خوشه‌ی بالا، نوار ابزار و کنترلِ زوم.
+ * فیزیکی است نه منطقی، چون موتور همین را می‌خواهد؛ رابط همیشه راست‌به‌چپ است، پس نوار ابزار سمتِ راست است.
+ */
+const CONTROL_INSETS = { top: 72, right: 84, bottom: 72, left: 16 };
+/** عرضِ پنلِ گفت‌وگو با فاصله‌اش (`.comment-panel`)؛ «نمایش روی بوم» سنجاق را زیرِ آن نمی‌بَرد. */
+const COMMENT_PANEL_WIDTH = 344;
 type SceneElement = ReturnType<CanvasApi["getSceneElementsIncludingDeleted"]>[number];
 
 /**
@@ -95,6 +120,9 @@ function peerToolLabel(activeTool: string | null): string | null {
   const meta = HB_TOOLS.find((tool) => tool.id === activeTool);
   return meta ? t(meta.labelKey) : null;
 }
+
+/** ابزارهایی که چیزی را عوض نمی‌کنند. */
+const NAVIGATION: ReadonlySet<ToolId> = new Set(["select", "hand"]);
 
 /** واریانتِ کانکتور — پیکان (arrow) یا خطِ ساده (line). هر دو نوعِ نیتیوِ موتورند. */
 type ConnectorKind = "arrow" | "line";
@@ -244,6 +272,7 @@ function VariantFlyout<T extends string>({
 
 export function BoardPage() {
   const { boardId } = useParams({ from: "/b/$boardId" });
+  const { thread: openThreadId = null } = useSearch({ from: "/b/$boardId" });
   const { user } = useSession();
 
   // عنوان + بررسیِ دسترسی (۴۰۳/۴۰۴ اینجا معلوم می‌شود، پیش از mountِ بوم).
@@ -253,8 +282,8 @@ export function BoardPage() {
   const [connection, setConnection] = useState<ConnectionState | null>(null);
   const [save, setSave] = useState<SaveState | null>(null);
   const [permissions, setPermissions] = useState<CanvasPermissions | null>(null);
-  // پیامِ کوتاهِ خطای پروتکل (مثلِ ردِ نوشتنِ viewer) — فارسیِ آماده از سرور/adapter.
-  const [notice, setNotice] = useState<string | null>(null);
+  // پیامِ کوتاهِ خطای پروتکل (مثلِ ردِ نوشتنِ viewer) — فارسیِ آماده از سرور/adapter — یا خبرِ یک کارِ انجام‌شده.
+  const [notice, setNotice] = useState<{ message: string; tone: "error" | "info" } | null>(null);
   // ★ حضورِ همتاها (یافته‌ی ۳): مکان‌نمای زنده. `applyPeers` این را می‌دهد.
   const [peers, setPeers] = useState<PeerState[]>([]);
   // ★★ نما از `onScrollChange`، نه `getAppState()` (یک فریمْ کهنه بعد از pan — درسِ Q1/M1).
@@ -267,12 +296,33 @@ export function BoardPage() {
   const [connectorKind, setConnectorKind] = useState<ConnectorKind>("arrow");
   // ★ منوی سه‌نقطه + تنظیم‌های نمایشِ **محلی** (با همتاها هم‌گام نمی‌شوند — مثلِ View منوی میرو).
   const [menuOpen, setMenuOpen] = useState(false);
+  /** آنچه پنلِ خروجی از صحنه لازم دارد، در لحظه‌ی بازشدن؛ `null` یعنی پنل بسته است. */
+  const [exportSource, setExportSource] = useState<Pick<
+    ExportPanelProps,
+    "isEmpty" | "selectedIds" | "frames"
+  > | null>(null);
+  // تاریخچه (M7 فاز ۵): پنل، نسخه‌ای که در پیش‌نمایش باز است، و پلِ بازگردانی که فقط در حالِ اتصال هست.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [previewed, setPreviewed] = useState<BoardVersion | null>(null);
+  const [restoreBridge, setRestoreBridge] = useState<Pick<
+    VersionPreviewProps,
+    "changesTo" | "onRestore"
+  > | null>(null);
   const [showGrid, setShowGrid] = useState(false); // gridModeEnabled — پیش‌فرضِ موتور خاموش
   const [snapEnabled, setSnapEnabled] = useState(true); // objectsSnapModeEnabled — initialData روشن
   const [showPeerCursors, setShowPeerCursors] = useState(true); // گیتِ رندرِ PeerCursors
   // تغییرِ نامِ درجا (مثلِ «Click to rename» میرو) — از عنوان یا از منو باز می‌شود.
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+
+  // کامنت (M7 فاز ۶): گفت‌وگوها از api، جای سنجاق از صحنه‌ی زنده. گفت‌وگوی باز در نشانی است، کامنتِ نفرستاده این‌جا.
+  const queryClient = useQueryClient();
+  const threads = useBoardThreads(boardId);
+  const [commentDraft, setCommentDraft] = useState<CommentAnchor | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
+  const [sceneSignal] = useState(createSceneSignal);
+  const commentNewsRef = useRef<CommentNews | null>(null);
 
   const navigate = useNavigate();
   const renameBoard = useRenameBoard();
@@ -293,7 +343,7 @@ export function BoardPage() {
   // پل‌های پایدار به توابعِ داخلِ افکتِ اتصال (میانبرها/selectTool از اینها می‌خوانند).
   const selectToolRef = useRef<((id: ToolId) => void) | null>(null);
   const flushLocalRef = useRef<(() => void) | null>(null);
-  const showNoticeRef = useRef<((message: string) => void) | null>(null);
+  const showNoticeRef = useRef<((message: string, tone?: "info") => void) | null>(null);
   // دسته‌ی undoِ Yjs — بعد از اتصال ست می‌شود؛ منوی سه‌نقطه واگرد/ازنو را از همین می‌زند
   // (همان مسیرِ `Ctrl+Z`، چون `adapter.undo` خودش بعدِ undo/redo روی همتاها flush می‌کند).
   const undoScopeRef = useRef<UndoScope | null>(null);
@@ -315,6 +365,11 @@ export function BoardPage() {
   // آخرین مقادیر در ref تا هندلرهای پایدار (بدونِ re-subscribe) بخوانند.
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const myRole = board.data?.myRole;
+  // نقشِ زنده‌ی سرور مقدم است؛ تا نرسیده، نقشی که با خودِ بورد آمد.
+  const canComment = permissions?.canComment ?? (myRole !== undefined && myRole !== "viewer");
+  const canCommentRef = useRef(canComment);
+  canCommentRef.current = canComment;
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
   const viewportRef = useRef(viewport);
@@ -452,11 +507,8 @@ export function BoardPage() {
   const selectTool = useCallback((id: ToolId) => {
     const engine = canvasApiRef.current;
     if (!engine) return;
-    // viewer: فقط ناوبری (select/hand)؛ ابزارهای ویرایش بی‌اثر می‌مانند (fail-closed).
-    if (readOnlyRef.current && id !== "select" && id !== "hand") return;
-    const meta = HB_TOOLS.find((tool) => tool.id === id);
-    if (meta?.comingSoon) {
-      showNoticeRef.current?.("این ابزار در فاز بعد می‌آید.");
+    // viewer: فقط ناوبری (select/hand)؛ ابزارهای ویرایش بی‌اثر می‌مانند (fail-closed). کامنت اجازه‌ی خودش را دارد.
+    if (id === "comment" ? !canCommentRef.current : readOnlyRef.current && !NAVIGATION.has(id)) {
       return;
     }
 
@@ -513,7 +565,8 @@ export function BoardPage() {
         fileInputRef.current?.click();
         break;
       case "comment":
-        // stub — به اینجا نمی‌رسد (comingSoon بالا برگردانده شد)؛ محتوایش فاز بعد.
+        // کلیکِ بعدی روی بوم را افکتِ «گذاشتنِ کامنت» می‌گیرد، نه موتور.
+        engine.setActiveTool({ type: "selection" });
         break;
     }
     // ابزارِ فعال را به همتاها بگو — M2 از قبل awareness را relay می‌کند (بی‌تغییرِ قرارداد).
@@ -589,7 +642,7 @@ export function BoardPage() {
       setViewport({ scrollX: 0, scrollY: 0, zoom: 1 });
       return;
     }
-    engine.scrollToContent(live, { fitToContent: true });
+    engine.scrollToContent(live, { fitToContent: true, canvasOffsets: CONTROL_INSETS });
     // یک تیک صبر تا نما بنشیند، بعد نمای معتبرِ کامل (scroll + zoom) را بخوان.
     setTimeout(() => {
       const s = canvasApiRef.current?.getAppState();
@@ -623,6 +676,76 @@ export function BoardPage() {
   const doRedo = useCallback(() => undoScopeRef.current?.redo(), []);
 
   // تغییرِ نام — از کلیکِ عنوان یا از منو. mutation کشِ `["board"]`/`["boards"]` را باطل می‌کند.
+  const openExport = useCallback(() => {
+    const engine = canvasApiRef.current;
+    if (!engine) return;
+    const elements = engine.getSceneElements();
+    const selected = engine.getAppState().selectedElementIds;
+    setExportSource({
+      isEmpty: elements.length === 0,
+      selectedIds: elements.filter((element) => selected[element.id]).map(({ id }) => id),
+      frames: elements
+        .filter((element) => getKind(element) === "frame")
+        // نبودِ نام ⇒ همان برچسبی که خودِ بوم نشان می‌دهد.
+        .map((frame) => ({
+          id: frame.id,
+          name: (frame as { name?: string | null }).name ?? "Frame",
+        })),
+    });
+  }, []);
+
+  const openHistory = useCallback(() => {
+    // ابزارِ نیمه‌کاره (استیکی، قلم) زیرِ پیش‌نمایش فعال نمانَد.
+    selectTool("select");
+    setHistoryOpen(true);
+  }, [selectTool]);
+
+  // ── کامنت ───────────────────────────────────────────────────────────────
+  const openThread = useCallback(
+    (thread: string | undefined) => {
+      setCommentDraft(null);
+      void navigate({
+        to: "/b/$boardId",
+        params: { boardId },
+        search: thread === undefined ? {} : { thread },
+        replace: true,
+      });
+    },
+    [navigate, boardId],
+  );
+
+  const placing = activeToolId === "comment";
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!placing || !canvasApi || !pane) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      // فقط خودِ بوم، نه نوار ابزار و سنجاق‌ها. چرخِ ماوس دست نمی‌خورد، پس جابه‌جایی و بزرگ‌نمایی کار می‌کند.
+      if (event.button !== 0 || !(event.target instanceof HTMLCanvasElement)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const { x, y } = viewportCoordsToSceneCoords(event, canvasApi.getAppState());
+      openThread(undefined);
+      setCommentDraft(anchorAt(canvasApi.getSceneElements(), x, y));
+      selectTool("select");
+    };
+    pane.addEventListener("pointerdown", onPointerDown, { capture: true });
+    return () => pane.removeEventListener("pointerdown", onPointerDown, { capture: true });
+  }, [placing, canvasApi, openThread, selectTool]);
+
+  /** سنجاق را وسطِ جایی از بوم می‌آورد که پنل نپوشانده؛ بزرگ‌نمایی همان می‌مانَد. */
+  const locateComment = useCallback((anchor: CommentAnchor) => {
+    const engine = canvasApiRef.current;
+    if (!engine) return;
+    const { width, height, zoom } = engine.getAppState();
+    const point = anchorPoint(anchor, elementsById(engine.getSceneElementsIncludingDeleted()));
+    // پنل سمتِ چپ است (inline-end)؛ روی صفحه‌ی باریک تقریباً همه‌جا را می‌گیرد و جابه‌جایی فایده ندارد.
+    const covered = width > 2 * COMMENT_PANEL_WIDTH ? COMMENT_PANEL_WIDTH : 0;
+    const scrollX = (covered + width) / 2 / zoom.value - point.x;
+    const scrollY = height / 2 / zoom.value - point.y;
+    engine.updateScene({ appState: { scrollX, scrollY }, captureUpdate: "NEVER" });
+    setViewport({ scrollX, scrollY, zoom: zoom.value });
+  }, []);
+
   const startRename = useCallback(() => {
     setMenuOpen(false);
     setRenameValue(board.data?.title ?? "");
@@ -662,9 +785,11 @@ export function BoardPage() {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       // هنگام تایپ داخل استیکی/فیلد، میانبرها نباید بپرند وسط.
-      if (target?.tagName === "TEXTAREA" || target?.tagName === "INPUT") return;
+      if (target && ["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName)) return;
       // Ctrl/Cmd/Alt دستِ موتور و UndoManager است (Ctrl+Z، ADR-035) — دست نزن.
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // پنجره‌ی باز (پیش‌نمایشِ نسخه) بومِ خودش را دارد؛ کلیدهایش مالِ بوردِ زنده نیست.
+      if (document.querySelector("dialog[open]") !== null) return;
       // Tab هنگام فعال‌بودنِ استیکی → استیکیِ بعدی در امتداد آخری (رفتارِ استیکیِ M1).
       if (event.key === "Tab" && stickyToolRef.current?.isActive()) {
         event.preventDefault();
@@ -690,8 +815,8 @@ export function BoardPage() {
     // ★ §۲ handoff (ADR-047): پیام‌های پروتکلِ **کلاینت** در `canvas-sync` می‌مانند؛
     //   اپ فقط **نمایششان** می‌دهد. `error.message` از قبل فارسیِ آماده است.
     let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-    const showNotice = (message: string): void => {
-      setNotice(message);
+    const showNotice = (message: string, tone: "error" | "info" = "error"): void => {
+      setNotice({ message, tone });
       if (noticeTimer) clearTimeout(noticeTimer);
       noticeTimer = setTimeout(() => setNotice(null), 4000);
     };
@@ -705,7 +830,18 @@ export function BoardPage() {
     const transport = createWebSocketTransport({
       url: `${RT_URL}/rt?board=${encodeURIComponent(boardId)}`,
       // ★★ توکن برای **هر تلاش** تازه از api (ADR-039).
-      token: async () => (await api.boards.rtToken(boardId)).token,
+      token: async () => {
+        try {
+          return (await api.boards.rtToken(boardId)).token;
+        } catch (error) {
+          // دسترسی را برداشته‌اند یا بورد حذف شده. سوکتِ باز خودش بسته نمی‌شود (ADR-038)، پس از خودِ بورد دوباره می‌پرسیم و جوابِ رد این
+          // صفحه را با اتصالش می‌بندد. قطعیِ گذرای شبکه این‌جا نمی‌رسد و کسی را بیرون نمی‌اندازد.
+          if (error instanceof SdkError && (error.status === 403 || error.status === 404)) {
+            void queryClient.invalidateQueries({ queryKey: ["board", boardId] });
+          }
+          throw error;
+        }
+      },
     });
 
     // ★ فاز ۱۱٫۲: پورتِ داراییِ **واقعی** (presign→POST→commit روی storage) — درجِ تصویر که در گام ۹٫۱
@@ -744,6 +880,12 @@ export function BoardPage() {
     let flushScheduled = false;
     const gestures = createGestureTracker(user.id, GESTURE_IDLE_MS);
 
+    const news = createCommentNews({
+      refresh: () => void queryClient.invalidateQueries({ queryKey: threadsKey(boardId) }),
+      announce: () => outbound?.emitEphemeral({ kind: "comments-changed" }),
+    });
+    commentNewsRef.current = news;
+
     const snapshotKnown = (): void => {
       known.clear();
       for (const element of canvasApi.getSceneElementsIncludingDeleted()) {
@@ -777,6 +919,7 @@ export function BoardPage() {
       known.clear();
       for (const [id, version] of nextKnown) known.set(id, version);
 
+      if (upserted.length > 0 || deleted.length > 0) sceneSignal.notify();
       if (outbound && (upserted.length > 0 || deleted.length > 0)) {
         outbound.emitElementChanges({
           upserted,
@@ -807,25 +950,50 @@ export function BoardPage() {
       api: canvasApi,
       // ★ `applyPeers` (یافته‌ی ۳): حضورِ همتاها → state تا `PeerCursors` رندرشان کند.
       ui: {
-        setConnectionState: setConnection,
+        setConnectionState: (state) => {
+          news.connection(state);
+          setConnection(state);
+        },
         setSaveState: setSave,
         setPermissions,
-        applyPeers: setPeers,
+        applyPeers: (next) => {
+          news.peers(next);
+          setPeers(next);
+        },
       },
       // ★★ فاز ۱۱٫۲: بدونِ این، `registerSceneAssets` صدا زده نمی‌شود و تصویرِ همتا/بارگذاریِ سند
       //    «قابِ خالی» می‌مانَد (کامنتِ خودِ canvas-binding). همان پورتِ adapter.
       assets: assetTransport,
       onAssetError: (asset, cause) => console.warn("HB_ASSET", asset.fileId, cause),
     });
+    // ★ نمای اول: تا کاربر به بوم دست نزده، اولین محتوایی که می‌رسد کامل دیده می‌شود، نه از گوشه‌ی (۰،۰). محتوا دو راه دارد:
+    //   نسخه‌ی همین مرورگر با `replaceDocument` می‌آید و بارِ اول از سرور با `applyRemoteChanges` (سوکت دیرتر باز می‌شود).
+    const pane = paneRef.current;
+    let viewUntouched = true;
+    const onCanvasTouched = (event: Event): void => {
+      if (event.target instanceof HTMLCanvasElement) viewUntouched = false;
+    };
+    pane?.addEventListener("pointerdown", onCanvasTouched, { capture: true });
+    pane?.addEventListener("wheel", onCanvasTouched, { capture: true, passive: true });
+    const showFirstContent = (): void => {
+      if (!viewUntouched || canvasApi.getSceneElements().length === 0) return;
+      viewUntouched = false;
+      fitToScreen();
+    };
+
     const wrappedBinding: typeof binding = {
       ...binding,
       applyRemoteChanges: (changes) => {
         binding.applyRemoteChanges(changes);
         snapshotKnown();
+        sceneSignal.notify();
+        showFirstContent();
       },
       replaceDocument: (document) => {
         binding.replaceDocument(document);
         snapshotKnown();
+        sceneSignal.notify();
+        showFirstContent();
       },
     };
 
@@ -844,6 +1012,16 @@ export function BoardPage() {
           unbindUndo = bindUndoShortcuts(paneRef.current, undoScope);
         }
         undoScopeRef.current = undoScope;
+
+        setRestoreBridge({
+          changesTo: (version) => restoreChanges(readDocument(doc), version),
+          onRestore: (changes) => {
+            ob.emitElementChanges(changes);
+            // `emit` فقط سند را می‌نویسد؛ بومِ همین تب را هم باید خودمان برسانیم.
+            wrappedBinding.applyRemoteChanges({ ...changes, origin: "remote" });
+            fitToScreen();
+          },
+        });
 
         // ── ابزارهای سفارشی (گام ۹٫۱) — بعد از اتصال، چون image/pen به outbound
         //    نیاز دارند. هر سه برنامه‌ای به صحنه می‌نویسند، پس در callbackِ پایان
@@ -904,7 +1082,11 @@ export function BoardPage() {
       cancelled = true; // microtaskِ در صف اگر بعد از این اجرا شود، flushLocal را رد می‌کند
       if (noticeTimer) clearTimeout(noticeTimer);
       if (laserIdleRef.current) clearTimeout(laserIdleRef.current);
+      news.dispose();
+      commentNewsRef.current = null;
       offChange();
+      pane?.removeEventListener("pointerdown", onCanvasTouched, { capture: true });
+      pane?.removeEventListener("wheel", onCanvasTouched, { capture: true });
       unbindUndo?.();
       undoScopeRef.current = null;
       // ابزارها listenerِ document دارند؛ باید نابود شوند (StrictMode: دو نمونه نماند).
@@ -916,12 +1098,13 @@ export function BoardPage() {
       drawToolRef.current = null;
       flushLocalRef.current = null;
       showNoticeRef.current = null;
+      setRestoreBridge(null);
       adapter.disconnect();
       outboundRef.current = null;
       setPeers([]); // مکان‌نمای همتاها با قطع پاک شود
       // ⚠️ localStore بسته نمی‌شود — چرخه‌ی عمرش مالِ صفحه است، نه اتصال (StrictMode).
     };
-  }, [canvasApi, user, boardId]);
+  }, [canvasApi, user, boardId, fitToScreen, queryClient, sceneSignal]);
 
   if (board.isError) {
     return (
@@ -935,13 +1118,21 @@ export function BoardPage() {
     );
   }
 
-  const myRole = board.data?.myRole;
   const canEditBoard = myRole === "owner" || myRole === "editor";
   const isOwner = myRole === "owner";
+  // نسخه را سرور از آنچه ذخیره شده می‌سازد؛ تا «ذخیره شد» نیامده، نه ثبت و نه بازگردانی.
+  const historyReady = !readOnly && connection?.status === "connected" && save?.status === "saved";
+  const openedThread = threads.data?.find(({ id }) => id === openThreadId);
+  const commentAnchor = commentDraft ?? openedThread?.anchor ?? null;
 
   return (
     <div className="board-shell">
-      <div className="board-canvas" ref={paneRef}>
+      {/* فوکوس‌پذیر تا بعد از بسته‌شدنِ پیش‌نمایش، Ctrl+Z دوباره به همین بورد برسد. */}
+      <div
+        className={`board-canvas${placing ? " board-canvas--commenting" : ""}`}
+        ref={paneRef}
+        tabIndex={-1}
+      >
         <HamboomCanvas
           onReady={setCanvasApi}
           viewModeEnabled={readOnly}
@@ -952,6 +1143,19 @@ export function BoardPage() {
         <canvas ref={overlayRef} className="board-draw-overlay" />
         {/* مکان‌نمای زنده‌ی همتاها — با تنظیمِ منو گیت می‌شود (فقط cursors، نوارِ حضور جداست). */}
         {showPeerCursors && <PeerCursors peers={peers} project={projectPeer} />}
+        {canvasApi && threads.data && (
+          <CommentPins
+            threads={threads.data}
+            openId={openThreadId}
+            draft={commentDraft}
+            showResolved={showResolved}
+            scene={sceneSignal}
+            getElements={() => canvasApi.getSceneElementsIncludingDeleted()}
+            project={projectPeer}
+            paneSize={() => paneRef.current?.getBoundingClientRect() ?? { width: 0, height: 0 }}
+            onOpen={openThread}
+          />
+        )}
         {/* کنترلِ بزرگ‌نمایی — جای فوترِ نیتیوِ پنهان‌شده (برای viewer هم، ناوبری است). */}
         <ZoomControl
           zoom={viewport.zoom}
@@ -1004,7 +1208,9 @@ export function BoardPage() {
               {board.data?.title ?? "بوم"}
             </span>
           )}
-          {readOnly && <span className="role-badge">فقط‌خواندنی</span>}
+          {readOnly && (
+            <span className="role-badge">{canComment ? "فقط کامنت" : "فقط‌خواندنی"}</span>
+          )}
           <span
             className="board-chrome__status"
             title={`${connectionLabel(connection)} · ${saveLabel(save)}`}
@@ -1016,6 +1222,7 @@ export function BoardPage() {
             />
             <span className="board-chrome__status-text">{statusText(connection, save)}</span>
           </span>
+          <MentionsLink hideWhenZero />
           <div className="board-chrome__menu-wrap">
             <button
               type="button"
@@ -1034,14 +1241,42 @@ export function BoardPage() {
                 showGrid={showGrid}
                 snapEnabled={snapEnabled}
                 showPeerCursors={showPeerCursors}
+                showResolved={showResolved}
                 onToggleGrid={toggleGrid}
                 onToggleSnap={toggleSnap}
                 onToggleCursors={toggleCursors}
+                onToggleResolved={() => setShowResolved((value) => !value)}
                 onUndo={doUndo}
                 onRedo={doRedo}
                 onRename={startRename}
                 onDelete={deleteBoard}
+                onShare={() => setShareOpen(true)}
+                onExport={openExport}
+                onHistory={openHistory}
                 onClose={() => setMenuOpen(false)}
+              />
+            )}
+            {exportSource && canvasApi && (
+              <ExportPanel
+                {...exportSource}
+                onExport={(request) => downloadBoard(canvasApi, request, board.data?.title ?? "")}
+                onClose={() => setExportSource(null)}
+              />
+            )}
+            {shareOpen && isOwner && user && board.data && (
+              <SharePanel
+                boardId={boardId}
+                teamId={board.data.teamId}
+                userId={user.id}
+                onClose={() => setShareOpen(false)}
+              />
+            )}
+            {historyOpen && canEditBoard && (
+              <VersionsPanel
+                boardId={boardId}
+                ready={historyReady}
+                onOpen={setPreviewed}
+                onClose={() => setHistoryOpen(false)}
               />
             )}
           </div>
@@ -1049,8 +1284,11 @@ export function BoardPage() {
 
         {/* نوتیسِ شناورِ خطای پروتکل — بالا-وسط، روی بوم (نه در جریانِ صفحه). */}
         {notice !== null && (
-          <div className="board-notice board-notice--float" role="status">
-            {notice}
+          <div
+            className={`board-notice board-notice--float${notice.tone === "info" ? " board-notice--info" : ""}`}
+            role="status"
+          >
+            {notice.message}
           </div>
         )}
         {/* ابزارِ فعالِ همتاها (گام ۹٫۱) — بالا-انتها (inline-end)، جدا از نوارِ inline-start. */}
@@ -1071,6 +1309,24 @@ export function BoardPage() {
               );
             })}
           </div>
+        )}
+        {/* کامنت‌گذار نوارِ ویرایش ندارد؛ تنها ابزارش همین یکی است. */}
+        {readOnly && canComment && (
+          <button
+            type="button"
+            className="btn btn--sm board-comment-tool"
+            aria-pressed={placing}
+            aria-keyshortcuts="K"
+            title="کامنت · K"
+            onClick={() => selectTool(placing ? "select" : "comment")}
+          >
+            کامنت
+          </button>
+        )}
+        {placing && (
+          <p className="board-hint" role="status">
+            جایی از بورد را بزن تا کامنتت همان‌جا بنشیند.
+          </p>
         )}
         {/* نوار ابزارِ عمودی — فقط برای ویرایشگر (viewer پوسته‌ی view-mode دارد). */}
         {!readOnly && (
@@ -1118,6 +1374,45 @@ export function BoardPage() {
           </>
         )}
       </div>
+
+      {/* بیرون از بومِ زنده، تا Ctrl+Z ِ داخلِ جعبه‌ی نوشتن متن را برگرداند، نه بورد را. */}
+      {user && (commentDraft !== null || (openThreadId !== null && threads.data)) && (
+        <CommentPanel
+          key={commentDraft !== null ? "new" : openThreadId}
+          boardId={boardId}
+          userId={user.id}
+          target={
+            commentDraft !== null
+              ? { kind: "new", anchor: commentDraft }
+              : { kind: "thread", thread: openedThread }
+          }
+          canComment={canComment}
+          isOwner={isOwner}
+          onWrote={() => commentNewsRef.current?.wrote()}
+          onCreated={openThread}
+          onLocate={() => {
+            if (commentAnchor !== null) locateComment(commentAnchor);
+          }}
+          onClose={() => openThread(undefined)}
+        />
+      )}
+
+      {/* بیرون از بومِ زنده، تا کلیدها و Ctrl+Z ِ پیش‌نمایش به آن نرسد. */}
+      {previewed !== null && (
+        <VersionPreview
+          boardId={boardId}
+          version={previewed}
+          ready={historyReady && restoreBridge !== null}
+          changesTo={(document) => restoreBridge?.changesTo(document) ?? null}
+          onRestore={(changes) => {
+            restoreBridge?.onRestore(changes);
+            setHistoryOpen(false);
+            paneRef.current?.focus();
+            showNoticeRef.current?.("نسخه بازگردانده شد. با Ctrl+Z برمی‌گردد.", "info");
+          }}
+          onClose={() => setPreviewed(null)}
+        />
+      )}
     </div>
   );
 }

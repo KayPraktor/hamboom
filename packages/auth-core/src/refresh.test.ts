@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createMemorySessionStore,
+  endSession,
   rotateSession,
   startSession,
   type RefreshConfig,
@@ -73,5 +74,37 @@ describe("refresh — چرخش و تشخیصِ استفاده‌ی مجدد", ()
     ).rejects.toMatchObject({
       code: "expired",
     });
+  });
+});
+
+describe("خروج — endSession", () => {
+  it("★★ توکنِ همین نشست دیگر کار نمی‌کند، حتی اگر حینِ خروج چرخیده باشد", async () => {
+    const store = createMemorySessionStore();
+    const config = cfg();
+    const t0 = await startSession(store, "u1", config);
+    const r1 = await rotateSession(store, t0, config);
+
+    // مرورگر با توکنِ **قدیمی** خارج می‌شود (پاسخِ چرخش هنوز نرسیده): نشست باید باز هم بسته شود.
+    await endSession(store, t0);
+
+    await expect(rotateSession(store, r1.refreshToken, config)).rejects.toMatchObject({
+      code: "invalid",
+    });
+  });
+
+  it("نشستِ دستگاه‌های دیگرِ همان کاربر باز می‌مانَد", async () => {
+    const store = createMemorySessionStore();
+    const config = cfg();
+    const laptop = await startSession(store, "u1", config);
+    const phone = await startSession(store, "u1", config);
+
+    await endSession(store, laptop);
+
+    await expect(rotateSession(store, phone, config)).resolves.toMatchObject({ sub: "u1" });
+  });
+
+  it("توکنِ ناشناخته بی‌اثر است، نه خطا — خروجِ دوباره هم خروج است", async () => {
+    const store = createMemorySessionStore();
+    await expect(endSession(store, "nope")).resolves.toBeUndefined();
   });
 });

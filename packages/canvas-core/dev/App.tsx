@@ -638,7 +638,7 @@ export function App() {
         fileInputRef.current?.click();
         break;
       case "comment":
-        api.setToast({ message: "کامنت‌ها در M3 می‌آیند", duration: 2500 });
+        api.setToast({ message: "کامنت به سرور نیاز دارد؛ در `apps/web` ببینش", duration: 2500 });
         break;
     }
   }, []);

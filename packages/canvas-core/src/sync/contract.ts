@@ -80,7 +80,12 @@ export interface PeerState {
 export type EphemeralPayload =
   | { kind: "draw-stroke"; points: [number, number][]; color: string; width: number }
   | { kind: "laser"; points: [number, number][] }
-  | { kind: "reaction"; emoji: string; x: number; y: number };
+  | { kind: "reaction"; emoji: string; x: number; y: number }
+  /**
+   * کامنتی نوشته، ویرایش، حذف یا حل شد ([ADR-074](../../../../ARCHITECTURE_DECISIONS.md#adr-074)). عمداً هیچ محتوایی ندارد:
+   * گیرنده فهرست را از `apps/api` می‌خوانَد، پس نه متن از این کانال می‌گذرد و نه خبرِ جعلی چیزی نشان می‌دهد.
+   */
+  | { kind: "comments-changed" };
 
 export type ConnectionState =
   | { status: "connecting" }

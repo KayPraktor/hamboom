@@ -51,21 +51,16 @@ export function Toolbar({ activeTool, onSelectTool, orientation = "horizontal" }
         const label = t(tool.labelKey);
         const active = activeTool === tool.id;
         const shortcut = tool.shortcut.toUpperCase();
-        const soon = tool.comingSoon ?? false;
         return (
           <button
             key={tool.id}
             type="button"
-            className={`hb-tool${active ? " is-active" : ""}${soon ? " is-coming-soon" : ""}`}
-            title={soon ? `${label} · به‌زودی` : `${label} · ${shortcut}`}
+            className={`hb-tool${active ? " is-active" : ""}`}
+            title={`${label} · ${shortcut}`}
             aria-label={label}
             aria-pressed={active}
-            aria-disabled={soon || undefined}
-            aria-keyshortcuts={soon ? undefined : shortcut}
-            onClick={() => {
-              if (soon) return; // stub — محتوایش کار M3
-              onSelectTool(tool.id);
-            }}
+            aria-keyshortcuts={shortcut}
+            onClick={() => onSelectTool(tool.id)}
           >
             {toolIcon(tool.id)}
           </button>

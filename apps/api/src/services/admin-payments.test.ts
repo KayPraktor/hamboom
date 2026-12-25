@@ -99,30 +99,45 @@ describe("expireBlockedReason — فقط پله‌ی ۳ی ADR-056 (سقفِ ۷۲
   const now = new Date("2026-09-18T12:00:00Z");
   const old = new Date("2026-09-10T12:00:00Z");
   const policy = { expireAfterMs: 72 * 3_600_000 };
+  const unclaimed = { transfer_claimed_at: null, transfer_approved_at: null };
+
+  it("★★ ردیفِ ادعاشده ⇒ «اول ادعا را رد کن»، نه «verify کن» که هیچ‌وقت راه را باز نمی‌کند (ADR-075)", () => {
+    const claimed = { status: "pending", authority: "A", requested_at: old, transfer_claimed_at: old };
+    for (const failure_code of [null, "-51"]) {
+      const reason = expireBlockedReason({ ...claimed, failure_code, transfer_approved_at: null }, policy, now);
+      expect(reason).toContain("رد کن");
+      expect(reason).not.toContain("verify");
+    }
+    // ادعایی که تایید شده دیگر منتظرِ staff نیست؛ همان نردبانِ همیشگی درباره‌اش حرف می‌زند.
+    expect(
+      expireBlockedReason({ ...claimed, failure_code: null, transfer_approved_at: old }, policy, now),
+    ).toContain("verify");
+  });
+
   it("غیرِ pending ⇒ دلیل", () => {
     expect(
-      expireBlockedReason({ status: "paid", authority: "A", failure_code: "-51", requested_at: old }, policy, now),
+      expireBlockedReason({ status: "paid", authority: "A", failure_code: "-51", requested_at: old, ...unclaimed }, policy, now),
     ).toContain("paid");
   });
   it("یتیم (بدونِ authority) ⇒ هرگز، حتی کهنه و پرسیده", () => {
     expect(
-      expireBlockedReason({ status: "pending", authority: null, failure_code: "-51", requested_at: old }, policy, now),
+      expireBlockedReason({ status: "pending", authority: null, failure_code: "-51", requested_at: old, ...unclaimed }, policy, now),
     ).toContain("یتیم");
   });
   it("★ بدونِ حتی یک پاسخِ درگاه ⇒ هرگز (قاعده‌ی مرکزیِ ADR-056)", () => {
     expect(
-      expireBlockedReason({ status: "pending", authority: "A", failure_code: null, requested_at: old }, policy, now),
+      expireBlockedReason({ status: "pending", authority: "A", failure_code: null, requested_at: old, ...unclaimed }, policy, now),
     ).toContain("ADR-056");
   });
   it("★ جوان‌تر از سقفِ ۷۲ ساعت ⇒ دلیل با ساعت‌های باقی‌مانده (یافته‌ی منتقد: ۲۰ دقیقه کافی نبود)", () => {
     const r = expireBlockedReason(
-      { status: "pending", authority: "A", failure_code: "-51", requested_at: new Date(now.getTime() - 21 * 60_000) },
+      { status: "pending", authority: "A", failure_code: "-51", requested_at: new Date(now.getTime() - 21 * 60_000), ...unclaimed },
       policy,
       now,
     );
     expect(r).toContain("72 ساعت");
     const r2 = expireBlockedReason(
-      { status: "pending", authority: "A", failure_code: "-51", requested_at: new Date(now.getTime() - 70 * 3_600_000) },
+      { status: "pending", authority: "A", failure_code: "-51", requested_at: new Date(now.getTime() - 70 * 3_600_000), ...unclaimed },
       policy,
       now,
     );
@@ -130,7 +145,7 @@ describe("expireBlockedReason — فقط پله‌ی ۳ی ADR-056 (سقفِ ۷۲
   });
   it("pending + authority + پرسیده + کهنه ⇒ null (مجاز)", () => {
     expect(
-      expireBlockedReason({ status: "pending", authority: "A", failure_code: "-51", requested_at: old }, policy, now),
+      expireBlockedReason({ status: "pending", authority: "A", failure_code: "-51", requested_at: old, ...unclaimed }, policy, now),
     ).toBeNull();
   });
 });

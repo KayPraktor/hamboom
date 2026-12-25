@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test, type Page } from "@playwright/test";
 
@@ -47,13 +47,44 @@ import { handProject, pointAt, sample, settleViewport } from "./pair-helpers";
 
 const NODE_A = 15_340;
 const NODE_B = 15_350;
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SERVER = fileURLToPath(new URL("../../../scripts/rt-dev-server.ts", import.meta.url));
+const SEED = fileURLToPath(new URL("../../../scripts/rt-seed-board.ts", import.meta.url));
 /** مهلتِ سخاوتمندانه: قطعیِ ۱۰ثانیه‌ای و backoffِ بعدش وقت می‌خواهد. */
 const OUTAGE_MS = 10_000;
 
 test.describe.configure({ timeout: 180_000 });
 
 const nodes = new Map<number, ChildProcess>();
+
+/**
+ * ★ بورد باید **واقعاً در دیتابیس باشد** (M7 گام ۱٫۳). تا M6 این تست یک UUIDِ تصادفی می‌داد و از M3 که
+ * `0002` کلیدِ خارجیِ `board_updates → boards` را گذاشت قرمز بود: سوکت باز می‌شد، هر دو پنل `connected`
+ * می‌شدند، و هیچ updateی ذخیره یا پخش نمی‌شد.
+ */
+let seeded: string | null = null;
+
+/**
+ * ★★ خطاهایی که خودِ نودها لاگ کردند — و باید خالی بماند (M7 گام ۱٫۳).
+ *
+ * بدونِ این، تست با بوردِ ناموجود **نیمی از وقت‌ها سبز** می‌شد، در حالی که تک‌تکِ نوشتن‌ها در دیتابیس شکست
+ * خورده بود. قرمزی فقط به این بسته بود که کدام نود زودتر صاحبِ بورد شود: صاحبِ دور update را پیش از پخش
+ * می‌نویسد، ولی نودِ خودِ نویسنده اول پخش می‌کند (اندازه‌گیری: صاحب = ب ⇒ ۲ از ۲ قرمز، صاحب = الف ⇒ ۲ از ۲
+ * سبز). همگرایی‌ای که پشتش هیچ ردیفی نیست ادعای این تست نیست.
+ */
+let nodeErrors: string[] = [];
+
+const seedCli = async (...args: string[]): Promise<string> =>
+  (
+    await promisify(execFile)(process.execPath, ["--env-file-if-exists=.env", SEED, ...args], {
+      cwd: REPO_ROOT,
+    })
+  ).stdout.trim();
+
+async function seedRealBoard(): Promise<string> {
+  seeded = await seedCli();
+  return (JSON.parse(seeded) as { boardId: string }).boardId;
+}
 
 async function startNode(port: number): Promise<void> {
   // ⚠️ `--pg` یعنی همان ترکیبی که `main.ts` می‌سازد؛ `--env-file` هم لازم است
@@ -62,7 +93,7 @@ async function startNode(port: number): Promise<void> {
     process.execPath,
     ["--env-file-if-exists=.env", SERVER, String(port), "--pg"],
     {
-      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      cwd: REPO_ROOT,
       stdio: "pipe",
     },
   );
@@ -82,6 +113,12 @@ async function startNode(port: number): Promise<void> {
       30_000,
     );
     child.stdout?.on("data", (chunk: Buffer) => {
+      nodeErrors.push(
+        ...chunk
+          .toString()
+          .split("\n")
+          .filter((line) => line.includes('"level":"error"')),
+      );
       if (!chunk.toString().includes("rt-dev-server ws=")) return;
       clearTimeout(timer);
       resolve();
@@ -102,8 +139,18 @@ async function stopNode(port: number): Promise<void> {
   await ended;
 }
 
+test.beforeEach(() => {
+  nodeErrors = [];
+});
+
 test.afterEach(async () => {
+  // شکستِ این تست معمولاً در مرورگر دیده می‌شود ولی علتش سمتِ سرور است؛ همان را نشان بده.
+  if (nodeErrors.length > 0)
+    console.log(`خطای نودها (${String(nodeErrors.length)}): ${nodeErrors[0]!}`);
   await Promise.all([...nodes.keys()].map((port) => stopNode(port)));
+  // بعد از خاموش‌شدنِ نودها: نودِ زنده هنوز می‌توانست در همین بورد بنویسد.
+  if (seeded !== null) await seedCli(`--cleanup=${seeded}`);
+  seeded = null;
 });
 
 /** ★ دو پنل، **دو نودِ متفاوت** — ادعای خوشه‌ی گام ۴٫۷ روی مسیرِ مرورگر. */
@@ -132,7 +179,7 @@ test("★★★ G-1ب — کلِ سناریو روی سرورِ واقعی، و 
   //    است و هر چیزِ دیگری در همان `onJoin` می‌ترکد — که کلاینت آن را یک
   //    `FORBIDDEN`ِ عادی می‌بیند، نه یک خطای شکل. (نسخه‌ی اولِ همین تست دقیقاً
   //    این‌طور گیج شد: سوکت باز می‌شد و بعد بی‌صدا رد.)
-  const board = randomUUID();
+  const board = await seedRealBoard();
   await Promise.all([startNode(NODE_A), startNode(NODE_B)]);
 
   await page.goto(pairUrl(board));
@@ -260,4 +307,6 @@ test("★★★ G-1ب — کلِ سناریو روی سرورِ واقعی، و 
     expect(merged).toHaveLength(before.length + 4);
     expect(await elementIds(page, "b")).toEqual(merged);
   });
+
+  expect(nodeErrors, "یک نود خطا لاگ کرد — نوشتن در دیتابیس شکست خورده؟").toEqual([]);
 });

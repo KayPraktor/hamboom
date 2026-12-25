@@ -6,7 +6,8 @@
     "baseUrl": ".",
     "paths": {
       "@hamboom/canvas-core": ["./src/index.ts"],
-      "@hamboom/canvas-core/sync": ["./src/sync/index.ts"]
+      "@hamboom/canvas-core/sync": ["./src/sync/index.ts"],
+      "@hamboom/canvas-core/export": ["./src/export/index.ts"]
     },
     "tsBuildInfoFile": "./node_modules/.cache/tsconfig.tsbuildinfo"
   },

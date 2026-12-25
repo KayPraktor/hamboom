@@ -26,13 +26,30 @@ import { createPostgresUpdateLog } from "./postgres-update-log.ts";
 
 const UNIQUE_VIOLATION = "23505";
 
-/** استخری که رفتارِ `READ COMMITTED` را بازی می‌کند. */
-function racyPool(): pg.Pool {
+/** یک ردیفِ `INSERT`، به همان ترتیبی که در پارامترها آمده. */
+interface SentRow {
+  payload: Buffer;
+  user: string | null;
+}
+
+/** ردیف‌های یک `INSERT`: پارامترِ اول بورد است و بعدش سه‌تا‌سه‌تا payload، اندازه، کاربر. */
+function sentRows(params: unknown[]): SentRow[] {
+  const rows: SentRow[] = [];
+  for (let i = 1; i < params.length; i += 3) {
+    rows.push({ payload: params[i] as Buffer, user: params[i + 2] as string | null });
+  }
+  return rows;
+}
+
+/** استخری که رفتارِ `READ COMMITTED` را بازی می‌کند. `inserts` هر دستورِ رسیده را نگه می‌دارد. */
+function racyPool(inserts: SentRow[][] = []): pg.Pool {
   const committed = new Map<string, Set<number>>();
 
   return {
     async query(text: string, params: unknown[]) {
       const boardId = params[0] as string;
+      const sent = sentRows(params);
+      inserts.push(sent);
       const rows = committed.get(boardId) ?? new Set<number>();
       committed.set(boardId, rows);
 
@@ -42,18 +59,22 @@ function racyPool(): pg.Pool {
 
       // ★ `MAX` **قبل** از وقفه خوانده می‌شود: همان پنجره‌ای که دو تراکنشِ
       //   همزمان در آن یک عدد می‌گیرند.
-      const seq = Math.max(0, ...rows) + 1;
+      const first = Math.max(0, ...rows) + 1;
+      const seqs = sent.map((_, i) => first + i);
       await new Promise((tick) => setTimeout(tick, 1));
 
-      if (rows.has(seq)) {
+      if (seqs.some((seq) => rows.has(seq))) {
         const error = new Error("duplicate key value violates unique constraint") as Error & {
           code: string;
         };
         error.code = UNIQUE_VIOLATION;
         throw error;
       }
-      rows.add(seq);
-      return { rows: [{ seq: String(seq), created_at: new Date(0) }], rowCount: 1 };
+      for (const seq of seqs) rows.add(seq);
+      return {
+        rows: seqs.map((seq) => ({ seq: String(seq), created_at: new Date(0) })),
+        rowCount: seqs.length,
+      };
     },
   } as unknown as pg.Pool;
 }
@@ -135,5 +156,111 @@ describe("★★ تخصیصِ seq زیرِ بار", () => {
 
     await expect(first).rejects.toThrow("دیتابیس رفت");
     await expect(second).resolves.toMatchObject({ seq: 2 });
+  });
+});
+
+/**
+ * ★★ ذخیره‌ی دسته‌ای — [ADR-079](../../../../ARCHITECTURE_DECISIONS.md#adr-079) (M7 ۷٫۵).
+ *
+ * بارِ ۵۰ نفره روی یک بورد نشان داد صفِ «یکی‌یکی» سقف دارد: هر نوشتن منتظرِ دیسک می‌مانَد، پس
+ * بیشتر از ~۱۹۰ تغییر در ثانیه تاخیر را **بی‌کران** بالا می‌برد، با پردازنده‌ای که پر نیست.
+ */
+describe("★★ ذخیره‌ی دسته‌ای", () => {
+  const quiet = createLogger({ level: "fatal" });
+  const USER_A = "00000000-0000-4000-8000-00000000000a";
+  const GONE = "00000000-0000-4000-8000-0000000000ff";
+
+  it("هر چه حینِ یک نوشتن می‌رسد با **یک** دستورِ بعدی می‌رود، نه یکی‌یکی", async () => {
+    const inserts: SentRow[][] = [];
+    const log = createPostgresUpdateLog({ pool: racyPool(inserts), logger: quiet });
+
+    await Promise.all(
+      Array.from({ length: 100 }, () => log.append("brd_hot", new Uint8Array([1]), null)),
+    );
+
+    // اولی تنها و بی‌معطلی می‌رود (بوردِ آرام هیچ تاخیرِ تازه‌ای نمی‌بیند)، ۹۹ تای بعدی با هم.
+    expect(inserts.map((rows) => rows.length)).toEqual([1, 99]);
+  });
+
+  it("هر صدازننده شماره‌ی **همان** تغییری را می‌گیرد که خودش داده، با کاربرِ خودش", async () => {
+    const inserts: SentRow[][] = [];
+    const log = createPostgresUpdateLog({ pool: racyPool(inserts), logger: quiet });
+
+    const results = await Promise.all(
+      Array.from({ length: 30 }, (_, i) =>
+        log.append("brd_map", new Uint8Array([i]), i % 2 === 0 ? USER_A : null),
+      ),
+    );
+
+    const written = inserts.flat();
+    results.forEach((result, i) => {
+      const row = written[result.seq - 1];
+      expect(row?.payload[0]).toBe(i);
+      expect(row?.user).toBe(i % 2 === 0 ? USER_A : null);
+    });
+  });
+
+  it("★★ ردیفِ خرابِ یک نفر کارِ بقیه‌ی همان دسته را نمی‌بَرد", async () => {
+    // کاربری که وسطِ کار حذف شده: کلیدِ خارجی فقط ردیفِ **او** را نمی‌پذیرد، ولی Postgres کلِ دستور را رد می‌کند.
+    const inner = racyPool();
+    const pool = {
+      query(text: string, params: unknown[]) {
+        if (sentRows(params).some((row) => row.user === GONE)) {
+          const error = new Error("violates foreign key constraint") as Error & { code: string };
+          error.code = "23503";
+          return Promise.reject(error);
+        }
+        return inner.query(text, params);
+      },
+    } as unknown as pg.Pool;
+    const log = createPostgresUpdateLog({ pool, logger: quiet });
+
+    const settled = await Promise.allSettled(
+      [null, USER_A, GONE, USER_A, null].map((user, i) =>
+        log.append("brd_mixed", new Uint8Array([i]), user),
+      ),
+    );
+
+    expect(settled.map((s) => s.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+  });
+
+  it("ولی وقتی خودِ دیتابیس رفته، دسته تکه‌تکه دوباره امتحان **نمی‌شود**", async () => {
+    let calls = 0;
+    const pool = {
+      query: () => {
+        calls++;
+        return Promise.reject(new Error("connection terminated"));
+      },
+    } as unknown as pg.Pool;
+    const log = createPostgresUpdateLog({ pool, logger: quiet });
+
+    const settled = await Promise.allSettled(
+      Array.from({ length: 50 }, () => log.append("brd_down", new Uint8Array([1]), null)),
+    );
+
+    expect(settled.every((s) => s.status === "rejected")).toBe(true);
+    // ⚠️ وگرنه ۴۹ مهلتِ اتصالِ پشتِ سر هم: چند دقیقه «در حالِ ذخیره» به‌جای «ذخیره نشد».
+    expect(calls).toBe(2);
+  });
+
+  it("دسته سقف دارد: نه از ۲۵۶ ردیف بیشتر، نه از ۴ مگابایت", async () => {
+    const inserts: SentRow[][] = [];
+    const log = createPostgresUpdateLog({ pool: racyPool(inserts), logger: quiet });
+
+    await Promise.all(
+      Array.from({ length: 300 }, () => log.append("brd_many", new Uint8Array([1]), null)),
+    );
+    expect(inserts.map((rows) => rows.length)).toEqual([1, 256, 43]);
+
+    inserts.length = 0;
+    const big = new Uint8Array(3 * 1024 * 1024);
+    await Promise.all(Array.from({ length: 4 }, () => log.append("brd_big", big, null)));
+    expect(inserts.map((rows) => rows.length)).toEqual([1, 1, 1, 1]);
   });
 });

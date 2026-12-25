@@ -384,3 +384,62 @@ describe("★★ updateِ تهی از یک viewer، خطا نمی‌سازد", (
     expect(wire.decoded().some((m) => m?.type === MSG_TYPES.HB_ERROR)).toBe(true);
   });
 });
+
+/**
+ * ★★ **دوباره‌آمدنِ یک بیننده نوشتن نیست** (M7 گام ۷٫۲، از لاگِ ماشینِ تمرین).
+ *
+ * کلاینتی که بورد را از قبل دارد (IndexedDB یا قطع و وصلِ شبکه) هنگامِ اتصال دو step2 می‌فرستد: جواب به step1ِ سرور، که
+ * فهرستِ **همه‌ی** حذف‌شده‌ها را همیشه با خود دارد، و پیشنهادِ کلِ سند. هیچ‌کدام چیزِ تازه‌ای ندارد، ولی تهی هم نیست؛ پس هر
+ * بیننده‌ای که بوردِ ویرایش‌شده‌ای را دوباره باز می‌کرد پیامِ «اجازه‌ی ویرایش ندارید» می‌دید.
+ */
+describe("★★ بیننده‌ای که همان سند را دوباره می‌آورد، خطا نمی‌گیرد", () => {
+  const step2 = (doc: Y.Doc, from?: Uint8Array): Uint8Array => {
+    const inner = encoding.createEncoder();
+    syncProtocol.writeSyncStep2(inner, doc, from);
+    return encodeMessage({ type: MSG_TYPES.SYNC, payload: encoding.toUint8Array(inner) });
+  };
+
+  /** بوردی که عنصری از آن حذف شده، و بیننده‌ای که همان سند را از قبل دارد. */
+  async function returningViewer() {
+    const { rooms, lines } = managerWith();
+    const editor = recordingSocket();
+    const room = await rooms.join(session(editor.socket, "editor", "usr_editor"));
+    editor.receive(attackerUpdate("stk_kept"));
+    editor.receive(attackerUpdate("stk_gone"));
+    room.doc.transact(() => boardRoots(room.doc).elements.delete("stk_gone"));
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(room.doc));
+    const wire = recordingSocket();
+    await rooms.join(session(wire.socket, "viewer"));
+    wire.sent.length = 0;
+    lines.length = 0;
+    const denied = () =>
+      wire.decoded().some((m) => m?.type === MSG_TYPES.HB_ERROR) ||
+      lines.join("\n").includes("نوشتنِ بی‌مجوز رد شد");
+    return { room, doc, wire, denied };
+  }
+
+  it("نه برای جوابِ step1 و نه برای پیشنهادِ کلِ سند", async () => {
+    const { room, doc, wire, denied } = await returningViewer();
+    wire.receive(step2(doc, Y.encodeStateVector(room.doc)));
+    expect(denied()).toBe(false);
+    wire.receive(step2(doc));
+    expect(denied()).toBe(false);
+  });
+
+  it("★ ولی یک حذفِ **تازه** رد می‌شود، حتی بدونِ هیچ عنصرِ نو", async () => {
+    const { room, doc, wire, denied } = await returningViewer();
+    boardRoots(doc).elements.delete("stk_kept");
+    wire.receive(step2(doc, Y.encodeStateVector(room.doc)));
+    expect(denied()).toBe(true);
+    expect(boardRoots(room.doc).elements.has("stk_kept")).toBe(true);
+  });
+
+  it("★ و یک عنصرِ تازه لای سندِ آشنا هم رد می‌شود", async () => {
+    const { room, doc, wire, denied } = await returningViewer();
+    writeElement(boardRoots(doc).elements, element("stk_new"));
+    wire.receive(step2(doc));
+    expect(denied()).toBe(true);
+    expect(boardRoots(room.doc).elements.has("stk_new")).toBe(false);
+  });
+});

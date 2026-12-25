@@ -1,4 +1,5 @@
 import {
+  endSession,
   RefreshError,
   requestOtp,
   rotateSession,
@@ -147,6 +148,12 @@ export function otpFailure(reason: Extract<OtpResult, { ok: false }>["reason"]):
   return new HttpError(400, m.code, m.msg);
 }
 
+/** توکنِ refreshِ درخواست: کوکی در مرورگر، بدنه برای curl. */
+function presentedRefreshToken(req: FastifyRequest): string | undefined {
+  const bodyToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
+  return req.cookies[REFRESH_COOKIE] ?? (typeof bodyToken === "string" ? bodyToken : undefined);
+}
+
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
   // ── درخواستِ OTP — ★ همیشه ۲۰۰ (ضدِ enumeration)، با محدودیتِ نرخِ سخت‌تر ──
   app.post(
@@ -219,9 +226,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   // ⚠️ تراکنش **دستی** (نه withTransaction): در reuse باید `burnFamily` را **commit** کنیم بعد خطا
   //    (اگر throw به rollback برسد، سوزاندن برمی‌گردد — باگی که تستِ دستیِ مالک روی PG گرفت).
   app.post("/auth/refresh", async (req, reply) => {
-    const cookieToken = req.cookies[REFRESH_COOKIE];
-    const bodyToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
-    const raw = cookieToken ?? (typeof bodyToken === "string" ? bodyToken : undefined);
+    const raw = presentedRefreshToken(req);
     if (raw === undefined) {
       throw new HttpError(400, "VALIDATION_ERROR", "refresh token لازم است (کوکی یا بدنه).");
     }
@@ -269,5 +274,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     } finally {
       client.release();
     }
+  });
+
+  // ── خروج — نشست در **سرور** بسته می‌شود (M7 ۷٫۵) ──
+  //
+  // تا پیش از این «خروج» فقط توکنِ حافظه‌ی مرورگر را پاک می‌کرد و بارگذاریِ بعدی با همان کوکی کاربر را
+  // برمی‌گرداند. ★ بدونِ access token: نشستی که توکنِ کوتاهش تمام شده هم باید بتواند خارج شود.
+  // ★ تراکنش برای قفلِ `findByHash` است: چرخشِ هم‌زمانِ همین کوکی یا پیش از این تمام شده (و توکنِ تازه‌اش هم
+  //   در همین خانواده می‌سوزد) یا بعد از این نشستی پیدا نمی‌کند.
+  app.post("/auth/logout", async (req, reply) => {
+    const raw = presentedRefreshToken(req);
+    if (raw !== undefined) {
+      await withTransaction(deps.pool, (tx) => endSession(createPgSessionStore(tx), raw));
+      reply.clearCookie(REFRESH_COOKIE, { path: "/auth" });
+    }
+    return { ok: true };
   });
 }

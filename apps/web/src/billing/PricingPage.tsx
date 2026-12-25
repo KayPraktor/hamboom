@@ -96,7 +96,9 @@ function PlanCard({ plan, period }: { plan: Plan; period: "monthly" | "yearly" }
   const isFree = rial === 0;
 
   // ★ تیمی که کاربر در آن **owner** است، تنها جایی است که می‌تواند خرید کند (گیتِ سرور).
-  const ownedTeam = teams.find((t) => t.myRole === "owner");
+  //   فضای شخصی هم مالِ خودش است ولی پلن برای کار با دیگران خریده می‌شود، پس اول سراغِ تیم می‌رویم.
+  const owned = teams.filter((t) => t.myRole === "owner");
+  const ownedTeam = owned.find((t) => t.planCode !== "personal") ?? owned[0];
 
   return (
     <article className={`plan-card${isFree ? "" : " plan-card--paid"}`}>

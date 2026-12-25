@@ -13,17 +13,18 @@ export const boardRole = z.enum(boardRoles);
 export type BoardRole = z.infer<typeof boardRole>;
 
 /**
- * نقش‌های قابلِ‌تخصیص به عضوِ بورد در **M3** (ورودیِ `POST /boards/:id/members`).
+ * نقش‌های قابلِ‌تخصیص به عضوِ بورد (ورودیِ `POST /boards/:id/members`).
  *
  * ★ `satisfies readonly BoardRole[]` تضمین می‌کند هر عضو **حتماً** یک `boardRole` است — یک
  * تایپوی «editer» یا نقشی که در `boardRoles` نباشد خطای کامپایل می‌دهد، پس واگرایی از
  * `boardRoles` **ساختاراً ناممکن** است (نه یک زیرمجموعه‌ی مستقل که ممکن است از قلم بیفتد).
- * ⚠️ `commenter` عمداً بیرون است: کامنت فاز ۱۰ است و در M2 مثلِ `viewer` fail-closed شد. در
- * `boardRoles` می‌مانَد (قراردادِ سیم)، ولی تخصیص‌ناپذیر است تا «نقشِ بی‌اثر» ساخته نشود.
+ * `commenter` تا M7 فاز ۶ بیرون بود تا «نقشِ بی‌اثر» ساخته نشود؛ با کامنت آمد. روی سند همچنان مثلِ
+ * `viewer` فقط می‌خوانَد.
  */
 export const assignableBoardRoles = [
   "owner",
   "editor",
+  "commenter",
   "viewer",
 ] as const satisfies readonly BoardRole[];
 export const assignableBoardRole = z.enum(assignableBoardRoles);
@@ -37,9 +38,14 @@ export type TeamRole = z.infer<typeof teamRole>;
 /**
  * حالتِ دسترسیِ بورد — [PLAN §۵٫۱](../../../../PLAN.md).
  *
- * ⚠️ `link_comment` عمداً بیرون است (کامنت = فاز ۱۰). برخلافِ `boardRole` روی سیم با ایندکس
- * نمی‌رود، پس تمیز حذف شد و در فاز ۱۰ اضافه می‌شود؛ ستونِ DB `varchar` است.
+ * برخلافِ `boardRole` روی سیم با ایندکس نمی‌رود. `link_comment` در M7 فاز ۶ با خودِ کامنت آمد.
  */
-export const boardAccessModes = ["private", "team", "link_view", "link_edit"] as const;
+export const boardAccessModes = [
+  "private",
+  "team",
+  "link_view",
+  "link_comment",
+  "link_edit",
+] as const;
 export const boardAccessMode = z.enum(boardAccessModes);
 export type BoardAccessMode = z.infer<typeof boardAccessMode>;

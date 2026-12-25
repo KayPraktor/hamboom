@@ -102,8 +102,8 @@ async function ensureProbePlan(pool: pg.Pool): Promise<string> {
   const code = "probe_paid";
   await pool.query(
     `INSERT INTO plans (code, name, description, price_monthly_rial, price_yearly_rial,
-                        max_members, max_boards, max_storage_bytes, features, is_active, sort_order)
-     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', 1990000, 19900000, 10, -1, 1073741824, '[]'::jsonb, true, 99)
+                        max_members, max_boards, max_storage_bytes, version_retention_days, features, is_active, sort_order)
+     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', 1990000, 19900000, 10, -1, 1073741824, 7, '[]'::jsonb, true, 99)
      ON CONFLICT (code) DO UPDATE SET is_active = true`,
     [code],
   );

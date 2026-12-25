@@ -450,8 +450,11 @@ async function checkInvoiceSequence(c: pg.Client): Promise<CheckResult> {
  *
  * ★ مجموعه **صریح** نگه داشته می‌شود، نه «هرچه غیرفعال بود»: افزودنِ یک پلنِ غیرفعالِ تازه
  * باید همین‌جا دیده شود، نه اینکه بی‌صدا رد شود.
+ *
+ * ⊕ با `--restored` (مشقِ بازیابی) `pro` و `team` می‌توانند خاموش باشند: اپراتور تا آمدنِ چکِ حقوقی فروش را
+ * با همین ستون می‌بندد (RUNBOOK §۱٫۷) و مشقِ هفتگی نباید برای آن قرمز شود.
  */
-async function checkPlanSeed(c: pg.Client): Promise<CheckResult> {
+async function checkPlanSeed(c: pg.Client, restored: boolean): Promise<CheckResult> {
   // ⚠️ پلن‌های **فیکسچر** کنار گذاشته می‌شوند. دیتابیسِ dev همیشه ردیف‌های سنجه‌ها را دارد
   //    (`probe_paid`، `probe_recon`، `probe_sdk`) و این گیت درباره‌ی **seedِ محصول** است، نه
   //    جمعیتِ جدول. قرارداد: هر پلنِ آزمایشی با `probe_` شروع می‌شود.
@@ -464,13 +467,119 @@ async function checkPlanSeed(c: pg.Client): Promise<CheckResult> {
     .map((r) => r.code)
     .sort()
     .join(",");
-  const ok = free?.is_active === true && inactive === "personal";
+  const saleClosed =
+    restored && ["personal,pro,team", "personal,pro", "personal,team"].includes(inactive);
+  const ok = free?.is_active === true && (inactive === "personal" || saleClosed);
   return {
     name: "billing — `free`/`pro`/`team` فعال‌اند؛ فقط `personal` غیرفعال است (فروختنی نیست)",
     ok,
     detail: ok
       ? `free فعال (سقفِ بورد ${String(free?.max_boards)})، و ${inactive} غیرفعال ⇒ چیزی که قیمتش تایید نشده قابلِ خرید نیست`
       : `انتظار: فقط personal غیرفعال. واقعی: ${JSON.stringify(rows)}`,
+  };
+}
+
+interface PlanTextRow {
+  code: string;
+  description: string | null;
+  features: unknown;
+  max_members: number;
+  max_boards: number;
+  max_storage_bytes: string | number;
+  version_retention_days: number;
+}
+
+const MIB = 1024 * 1024;
+const storageIs = (bytes: number) => (p: PlanTextRow) => Number(p.max_storage_bytes) === bytes;
+const boardsAre = (n: number) => (p: PlanTextRow) => p.max_boards === n;
+const historyIs = (days: number) => (p: PlanTextRow) => p.version_retention_days === days;
+
+/**
+ * ★★ **فهرستِ «ساخته‌شده»** (M7-D8). هر جمله‌ای که صفحه‌ی قیمت به مشتری می‌فروشد باید این‌جا باشد، با
+ * شرطی که راست‌بودنش را از خودِ ردیف نشان می‌دهد. جمله‌ی بیرون از فهرست یعنی «قولی که کسی نگاهش نکرده».
+ *
+ * ⊕ عددها با ستونِ سقفِ همان پلن سنجیده می‌شوند، پس «۵ گیگابایت»ی که سقفش عوض شده هم قرمز می‌شود.
+ * ⚠️ افزودن به این فهرست یعنی «این قابلیت امروز کار می‌کند»، نه «قرار است ساخته شود».
+ */
+const BUILT_FEATURES: Record<string, (plan: PlanTextRow, all: PlanTextRow[]) => boolean> = {
+  "همکاری بلادرنگ": () => true, // apps/realtime — هفت سنجه‌ی rt:*
+  "۳ بورد": boardsAre(3),
+  "بوردِ نامحدود": boardsAre(-1),
+  "۱۰۰ مگابایت فضا": storageIs(100 * MIB),
+  "۵ گیگابایت فضا": storageIs(5 * 1024 * MIB),
+  "۵۰ گیگابایت فضا": storageIs(50 * 1024 * MIB),
+  "۷ روز تاریخچه‌ی نسخه": historyIs(7), // ADR-077 — سنجه: boards:versions
+  "۳۰ روز تاریخچه‌ی نسخه": historyIs(30),
+  "۹۰ روز تاریخچه‌ی نسخه": historyIs(90),
+  "همه‌ی امکاناتِ حرفه‌ای": (plan, all) => {
+    const pro = all.find((p) => p.code === "pro");
+    const atLeast = (a: number, b: number): boolean => a === -1 || (b !== -1 && a >= b);
+    return (
+      pro !== undefined &&
+      atLeast(plan.max_members, pro.max_members) &&
+      atLeast(plan.max_boards, pro.max_boards) &&
+      atLeast(Number(plan.max_storage_bytes), Number(pro.max_storage_bytes)) &&
+      plan.version_retention_days >= pro.version_retention_days
+    );
+  },
+};
+
+/** عبارت‌هایی که **هنوز ساخته نشده‌اند** و در توضیحِ آزادِ پلن هم نباید بیایند. */
+const NOT_BUILT = ["دسترسیِ پیشرفته"];
+
+function planTextProblems(plans: PlanTextRow[]): string[] {
+  const problems: string[] = [];
+  for (const plan of plans) {
+    for (const feature of Array.isArray(plan.features) ? plan.features.map(String) : ["(خراب)"]) {
+      const holds = BUILT_FEATURES[feature];
+      if (holds === undefined) problems.push(`${plan.code}: «${feature}» در فهرستِ ساخته‌شده نیست`);
+      else if (!holds(plan, plans))
+        problems.push(`${plan.code}: «${feature}» با سقفِ همین پلن نمی‌خواند`);
+    }
+    for (const phrase of NOT_BUILT) {
+      if (plan.description?.includes(phrase)) {
+        problems.push(`${plan.code}: توضیحش «${phrase}» را وعده می‌دهد`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * ۸. ★★ **صفحه‌ی قیمت فقط چیزی را می‌فروشد که هست** (M7 گام ۱٫۴، یافته‌ی F-1).
+ *
+ * از M4 تا M6 پلنِ `pro` «تاریخچه‌ی نسخه» و پلنِ `team` «مدیریتِ دسترسیِ پیشرفته» را می‌فروختند و هیچ کدی
+ * پشتِ هیچ‌کدام نبود. ★ خودآزمونِ همین‌جا: چهار قولِ نادرست باید چهار ایراد بدهد، وگرنه چک خودش قرمز است.
+ */
+async function checkPlanTexts(c: pg.Client): Promise<CheckResult> {
+  const { rows } = await c.query<PlanTextRow>(
+    // پلنِ فروختنیِ خاموش هم سنجیده می‌شود: روزی که دوباره روشن شود همین متن را می‌فروشد.
+    `SELECT code, description, features, max_members, max_boards, max_storage_bytes, version_retention_days
+       FROM plans WHERE code <> 'personal' AND code NOT LIKE 'probe\_%' ORDER BY sort_order`,
+  );
+  const problems = planTextProblems(rows);
+
+  const pro = rows.find((r) => r.code === "pro");
+  const caught =
+    pro === undefined
+      ? -1
+      : planTextProblems([
+          {
+            ...pro,
+            features: ["۵۰ گیگابایت فضا", "۹۰ روز تاریخچه‌ی نسخه", "مدیریتِ دسترسیِ پیشرفته"],
+            description: "مدیریتِ دسترسیِ پیشرفته",
+          },
+        ]).length;
+
+  const ok = rows.length > 0 && problems.length === 0 && caught === 4;
+  return {
+    name: "★★ billing — هر قابلیتِ پلنِ فعال در فهرستِ «ساخته‌شده» است و عددش با سقفِ همان پلن می‌خواند",
+    ok,
+    detail: ok
+      ? `${rows.map((r) => r.code).join("/")} — و خودآزمون هر چهار قولِ نادرستِ عمدی را گرفت`
+      : problems.length > 0
+        ? problems.join(" · ")
+        : `پلنِ فعال=${String(rows.length)} · خودآزمون=${String(caught)} از ۴`,
   };
 }
 
@@ -503,7 +612,8 @@ async function main(): Promise<void> {
       await checkFinancialRecordsSurvive(client),
       await checkPaidAtCoupling(client),
       await checkInvoiceSequence(client),
-      await checkPlanSeed(client),
+      await checkPlanSeed(client, process.argv.includes("--restored")),
+      await checkPlanTexts(client),
     ];
 
     for (const r of results) {

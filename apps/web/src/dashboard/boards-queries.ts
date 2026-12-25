@@ -1,4 +1,4 @@
-import type { BoardSummary } from "@hamboom/shared-types";
+import type { BoardSummary, CreateBoardBody, Template } from "@hamboom/shared-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
@@ -22,10 +22,32 @@ export function useBoards(filter: BoardsFilter) {
   });
 }
 
+/** قالب‌ها فقط با استقرار عوض می‌شوند؛ باز و بسته‌شدنِ گالری نباید هر بار بپرسد. */
+export function useTemplates() {
+  return useQuery({
+    queryKey: ["templates"],
+    queryFn: () => api.templates.list(),
+    select: (data): Template[] => data.templates,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** بوردِ نو: خالی، یا از یک قالب (نامش را هم از همان می‌گیرد). بدونِ `teamId` در فضای شخصی ساخته می‌شود. */
 export function useCreateBoard() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (title?: string) => api.boards.create(title ? { title } : {}),
+    mutationFn: (body: Pick<CreateBoardBody, "teamId" | "templateId">) => api.boards.create(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["boards"] });
+    },
+  });
+}
+
+/** کپیِ کاملِ بورد در همان تیم و فولدر (editor+ — api گیت می‌کند). */
+export function useDuplicateBoard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.boards.duplicate(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["boards"] });
     },

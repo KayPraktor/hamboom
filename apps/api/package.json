@@ -24,9 +24,11 @@
     "@hamboom/config": "workspace:*",
     "@hamboom/shared-types": "workspace:*",
     "@hamboom/storage": "workspace:*",
+    "@hamboom/ydoc-schema": "workspace:*",
     "fastify": "^5.2.0",
     "pg": "^8.13.1",
     "pino": "^9.5.0",
+    "yjs": "^13.6.20",
     "zod": "^4.4.3"
   },
   "devDependencies": {

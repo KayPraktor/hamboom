@@ -1,3 +1,4 @@
+import type { TransferRejectRequest } from "@hamboom/shared-types";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState, type FormEvent, type ReactNode } from "react";
 
@@ -8,6 +9,7 @@ import {
   useApproveTransfer,
   useExpirePayment,
   useRefundPayment,
+  useRejectClaim,
   useVerifyPayment,
 } from "./panel-queries.ts";
 import { PAYMENT_STATUS_FA, toman } from "./payment-fa.ts";
@@ -17,7 +19,7 @@ import { isStepUpRequired } from "./step-up.ts";
 /**
  * یک پرداخت — `/panel/payments/$paymentId` (M6 فاز ۶، [ADR-068](../../../../ARCHITECTURE_DECISIONS.md#adr-068)).
  *
- * سه عملِ مخرب، هر سه پشتِ step-up و ممیزی‌شده:
+ * عمل‌های مخرب، همه پشتِ step-up و ممیزی‌شده (دو عملِ کارت‌به‌کارت فقط روی همان درگاه دیده می‌شوند):
  *
  * ★ **verify** همان `settlePayment` است (نه مسیرِ دوم) و برای **هر** نتیجه ۲۰۰ می‌دهد — «درگاه گفت
  * هنوز پرداخت نشده» برای اپراتور یک جواب است، نه خطا؛ پس این‌جا هم به‌شکلِ پیام نشان داده می‌شود نه هشدار.
@@ -75,6 +77,53 @@ const Payload = ({ title, value }: { title: string; value: unknown }): ReactNode
     </details>
   );
 
+/**
+ * «این واریز نیامده» — ADR-075.
+ *
+ * ★★ `key={claimedRef}` در محلِ مصرف بخشی از رفتار است: صفحه با برگشتن از تبِ بانک خودش تازه می‌شود، و اگر
+ * کاربر در این فاصله شماره را عوض کرده باشد، دلیلی که درباره‌ی شماره‌ی **قبلی** نوشته شده باید پاک شود — وگرنه
+ * شماره‌ای که کسی در صورت‌حساب نگشته با یک کلیک رد می‌شد. سرور هم همان شماره را زیرِ قفل می‌سنجد (۴۰۹).
+ */
+function RejectClaimForm({
+  claimedRef,
+  pending,
+  onReject,
+}: {
+  claimedRef: string;
+  pending: boolean;
+  onReject: (body: TransferRejectRequest) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const submit = (e: FormEvent): void => {
+    e.preventDefault();
+    if (reason.trim().length < 3) return;
+    const question = `ادعای واریز با شماره‌ی «${claimedRef}» رد شود؟ کاربر خبردار نمی‌شود — اول با او تماس بگیر.`;
+    if (window.confirm(question)) onReject({ claimedRef, reason: reason.trim() });
+  };
+  return (
+    <form onSubmit={submit} noValidate>
+      <label className="field">
+        <span>این واریز نیامده؟ دلیلِ ردِ ادعا (در ممیزی ثبت می‌شود)</span>
+        <input
+          className="input"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          minLength={3}
+          maxLength={200}
+          disabled={pending}
+        />
+      </label>
+      <p className="field-hint">
+        رد فقط ادعا را پاک می‌کند و کاربر می‌تواند دوباره شماره بدهد. ⚠️ ولی پرداختی که از سقفِ ابطال گذشته با
+        آشتی‌دهیِ بعدی بسته می‌شود و دیگر تاییدشدنی نیست؛ پس اگر واریز پایا بوده، یک روزِ کاری صبر کن.
+      </p>
+      <button type="submit" className="btn btn--danger" disabled={pending || reason.trim().length < 3}>
+        {pending ? "در حال ثبت…" : "ردِ ادعا"}
+      </button>
+    </form>
+  );
+}
+
 export function PanelPayment() {
   const { paymentId } = useParams({ from: "/panel/payments/$paymentId" });
   const payment = useAdminPayment(paymentId);
@@ -88,6 +137,7 @@ export function PanelPayment() {
   const [transferRef, setTransferRef] = useState("");
   const [transferLast4, setTransferLast4] = useState("");
   const [transferAmount, setTransferAmount] = useState("");
+  const reject = useRejectClaim(paymentId);
 
   const doApprove = (e: FormEvent): void => {
     e.preventDefault();
@@ -120,13 +170,14 @@ export function PanelPayment() {
     );
   }
   const p = payment.data;
-  const actionError = verify.error ?? expire.error ?? refund.error ?? approve.error;
+  const actionError = verify.error ?? expire.error ?? refund.error ?? approve.error ?? reject.error;
   const needsStepUp = isStepUpRequired(actionError);
   const resetActions = (): void => {
     verify.reset();
     expire.reset();
     refund.reset();
     approve.reset();
+    reject.reset();
   };
 
   const doExpire = (e: FormEvent): void => {
@@ -300,6 +351,19 @@ export function PanelPayment() {
                 {approve.isPending ? "در حال تایید…" : "تاییدِ واریز و فعال‌سازی"}
               </button>
             </form>
+          )}
+          {p.transfer.claimedRef !== null && p.transfer.approvedAt === null && p.status === "pending" && (
+            <RejectClaimForm
+              key={p.transfer.claimedRef}
+              claimedRef={p.transfer.claimedRef}
+              pending={reject.isPending}
+              onReject={(body) => reject.mutate(body)}
+            />
+          )}
+          {reject.data !== undefined && (
+            <p className="field-hint" role="status">
+              {reject.data.message}
+            </p>
           )}
           {approve.data !== undefined && (
             <p className="field-hint" role="status">

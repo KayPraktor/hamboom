@@ -48,14 +48,13 @@ describe("Toolbar", () => {
     expect(bar).toHaveAttribute("aria-orientation", "vertical");
   });
 
-  it("★ دکمه‌ی stub (کامنت) «به‌زودی» است و کلیکش بی‌اثر", async () => {
+  it("★ کامنت یک ابزارِ واقعی است، با میانبرِ K (تا M7 فاز ۶ «به‌زودی» بود)", async () => {
     const onSelect = vi.fn();
     render(<Toolbar activeTool="select" onSelectTool={onSelect} />);
     const comment = screen.getByLabelText("کامنت");
-    expect(comment).toHaveAttribute("title", "کامنت · به‌زودی");
-    expect(comment).toHaveClass("is-coming-soon");
-    expect(comment).toHaveAttribute("aria-disabled", "true");
+    expect(comment).toHaveAttribute("title", "کامنت · K");
+    expect(comment).not.toHaveAttribute("aria-disabled");
     await userEvent.click(comment);
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("comment");
   });
 });

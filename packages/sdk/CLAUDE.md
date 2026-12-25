@@ -49,6 +49,11 @@ pnpm sdk:contract                        # ★ در برابرِ buildApp()ِ و
 بخوان، نه فقط کدِ HTTP. `refund` دو کانالِ صریح دارد؛ زرین‌پال امروز ۴۰۹ `REFUND_UNAVAILABLE` می‌دهد و ردِ
 **قطعیِ** درگاه ۴۰۹ `REFUND_REJECTED` است (نه ۵۰۲ی «دوباره تلاش کن»).
 
+## ★ `sdk.comments` (M7 فاز ۶، [ADR-078](../../ARCHITECTURE_DECISIONS.md#adr-078))
+
+همه‌ی کارِ گفت‌وگو و منشن. متن همان‌طور که ذخیره شده می‌آید و منشن در آن `<@شناسه>` است؛ تبدیلش به نام کارِ رابط است
+([`comment-text.ts`](../../apps/web/src/board/comment-text.ts)). `links.resolve` توکن را در **بدنه** می‌فرستد؛ آن را در نشانی نگذار.
+
 ## چیزهایی که اینجا انجام نمی‌شوند
 
 منطقِ سرور (کارِ `apps/api`)؛ UI/state (کارِ `apps/web`)؛ ترابریِ WebSocket (کارِ `canvas-sync`؛ sdk فقط

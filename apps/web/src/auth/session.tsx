@@ -3,6 +3,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, setSessionEndedHandler } from "../api/client.ts";
 import { SessionContext, type SessionStatus, type SessionValue } from "./session-context.ts";
 
+/** خبرِ خروج به تب‌های دیگرِ همین مرورگر: توکنِ حافظه‌ی آن‌ها تا چند دقیقه هنوز معتبر است. */
+const SIGNED_OUT_CHANNEL = "hamboom:signed-out";
+
+/**
+ * ★ بارگذاریِ کامل، نه `navigate`: کشِ درخواست‌ها، سوکتِ بورد و توکنِ حافظه همه با هم می‌روند و نفرِ بعدی
+ * روی همین کامپیوتر چیزی از کاربرِ قبلی نمی‌بیند.
+ */
+const leavePage = (): void => window.location.assign("/login");
+
 /**
  * نگهدارنده‌ی نشست — access در حافظه‌ی `sdk`، و این فقط `user`/`teams` را برای UI
  * نگه می‌دارد و وضعیت را از کوکیِ refresh **بازمی‌گرداند**.
@@ -65,14 +74,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
+  useEffect(() => {
+    const channel = new BroadcastChannel(SIGNED_OUT_CHANNEL);
+    channel.onmessage = leavePage;
+    return () => channel.close();
+  }, []);
+
   const value: SessionValue = {
     status,
     user,
     teams,
     establish: loadMe,
-    signOut: () => {
-      api.setAccessToken(null);
-      applyAnonymous();
+    signOut: async () => {
+      await api.auth.logout();
+      const channel = new BroadcastChannel(SIGNED_OUT_CHANNEL);
+      channel.postMessage(null);
+      channel.close();
+      leavePage();
     },
   };
 

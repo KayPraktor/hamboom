@@ -94,6 +94,12 @@ const PRODUCTION_SCRIPTS = [
   "scripts/admin-grant-staff.ts",
   // ★ M6 فاز ۴ — نگهداشتِ audit_logs (ADR-067 §۴)، cronِ ماهانه از همان VM.
   "scripts/purge-audit.ts",
+  // ★ M7 گامِ ۴٫۵ — انتشارِ قالب‌ها، بعد از هر migrate (ADR-076).
+  "scripts/templates-publish.ts",
+  "scripts/templates-publish-core.ts",
+  // ★ M7 فاز ۵ — نسخه‌ی خودکارِ شبانه و نگهداشتش (ADR-077)، از cronِ همان VM.
+  "scripts/boards-auto-version.ts",
+  "scripts/purge-versions.ts",
 ];
 
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);

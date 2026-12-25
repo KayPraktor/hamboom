@@ -122,6 +122,17 @@ export async function rotateSession(
   return { sub: record.sub, refreshToken: next };
 }
 
+/**
+ * خروجِ کاربر (M7 ۷٫۵): **همین** نشست با همه‌ی چرخش‌هایش بسته می‌شود؛ دستگاه‌های دیگرِ کاربر نه.
+ *
+ * ★ کلِ خانواده و نه فقط همین توکن: اگر پاسخِ یک چرخش هنوز در راه باشد، مرورگر با توکنِ قدیمی خارج می‌شود
+ * و توکنِ تازه زنده می‌مانْد. توکنِ ناشناخته خطا نیست — نشستی که از قبل نیست، بسته است.
+ */
+export async function endSession(store: SessionStore, rawToken: string): Promise<void> {
+  const record = await store.findByHash(sha256hex(rawToken));
+  if (record !== null) await store.burnFamily(record.familyId);
+}
+
 /** نمونه‌ی حافظه‌ای برای تست — پیاده‌سازیِ DB فاز ۵. */
 export function createMemorySessionStore(): SessionStore {
   const byHash = new Map<string, SessionRecord>();

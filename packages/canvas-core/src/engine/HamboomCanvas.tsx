@@ -3,6 +3,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useState, type ComponentProps } from "react";
 
 import { defaultTextAlignFor, type TextDirection } from "../text/bidi";
+import { HB_FONT_NAME } from "../theme/tokens";
 import { assertAssetPathConfigured } from "./asset-path";
 import { installCanvasTextDirection } from "./canvas-direction";
 import { guardDocumentDirection } from "./document-direction-guard";
@@ -77,9 +78,15 @@ export function HamboomCanvas({
   useEffect(() => {
     let cancelled = false;
     // ADR-017 — اندازه‌گیری متن روی canvas باید بعد از لود فونت انجام شود.
-    void document.fonts.ready.then(() => {
-      if (!cancelled) setFontsReady(true);
-    });
+    // `fonts.ready` به‌تنهایی کافی نیست: فقط منتظرِ فونتی می‌مانَد که کسی خواسته باشد، و تا پیش از اولین
+    // متنِ بوم هیچ‌کس Vazirmatnِ بوم را نخواسته. پس همین‌جا صریح خواسته می‌شود. شکستِ شبکه بوم را نمی‌بندد.
+    void document.fonts
+      .load(`20px ${HB_FONT_NAME}`, "ب")
+      .catch(() => [])
+      .then(() => document.fonts.ready)
+      .then(() => {
+        if (!cancelled) setFontsReady(true);
+      });
     return () => {
       cancelled = true;
     };

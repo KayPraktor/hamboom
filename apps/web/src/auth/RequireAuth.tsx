@@ -1,6 +1,7 @@
-import { Navigate } from "@tanstack/react-router";
+import { Navigate, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import "./return-to.ts";
 import { useSession } from "./session-context.ts";
 import { SuspendedNotice } from "./SuspendedNotice.tsx";
 
@@ -11,14 +12,28 @@ import { SuspendedNotice } from "./SuspendedNotice.tsx";
  * ⚠️ این فقط **راحتیِ UI** است — گیتِ واقعی سرور است (هر درخواستِ api توکن
  * می‌خواهد و ۴۰۱ می‌دهد). این صفحه‌ی محافظت‌شده را زودتر پنهان می‌کند، نه اینکه
  * امنیت را تامین کند.
+ *
+ * `returnHere` برای صفحه‌هایی است که کسی از بیرون با لینک می‌رسد (بورد، لینکِ اشتراک): بعد از ورود همان‌جا برمی‌گردد. روی صفحه‌هایی که
+ * دکمه‌ی «خروج» دارند نه، وگرنه نفرِ بعدیِ همان مرورگر به صفحه‌ی نفرِ قبلی می‌رسید.
  */
-export function RequireAuth({ children }: { children: ReactNode }) {
+export function RequireAuth({
+  children,
+  returnHere = false,
+}: {
+  children: ReactNode;
+  returnHere?: boolean;
+}) {
   const { status } = useSession();
+  const router = useRouter();
   if (status === "loading") {
     return <div className="loader">در حال بارگذاری…</div>;
   }
   if (status === "anonymous") {
-    return <Navigate to="/login" />;
+    return returnHere ? (
+      <Navigate to="/login" state={{ returnTo: router.state.location.href }} replace />
+    ) : (
+      <Navigate to="/login" />
+    );
   }
   if (status === "suspended") {
     // ★ M6 ۵٫۲ (ADR-066 §۴): بدونِ Navigate به /login — آن‌جا OTPِ بی‌صدا فقط کاربر را سردرگم می‌کند.

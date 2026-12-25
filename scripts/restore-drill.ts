@@ -4,7 +4,7 @@
  * ```bash
  * pnpm infra:restore-drill              # آخرین پشتیبانِ باکت را واقعاً برمی‌گرداند
  * pnpm infra:restore-drill -- --key=pg/hamboom-….dump
- * pnpm infra:restore-drill -- --self-test   # ★★ پنج سناریو، چهار شکستنِ عمدی
+ * pnpm infra:restore-drill -- --self-test   # ★★ شش سناریو، پنج شکستنِ عمدی
  * ```
  *
  * ── قاعده‌ی این گام ───────────────────────────────────────────────────────
@@ -24,7 +24,7 @@
  * شکست را چکِ **درست** می‌گیرد (درسِ گیتِ ایمیج در فاز ۴: چکی که هر شکستی را «اثبات»
  * بشمارد، سبزِ دروغین است).
  *
- * ── ★ پنج سناریوی خودآزمون، و برای هر شکست **کدام چک باید بگیردش** ──────
+ * ── ★ شش سناریوی خودآزمون، و برای هر شکست **کدام چک باید بگیردش** ──────
  *
  * | سناریو | انتظار | چکِ مسئول |
  * |---|---|---|
@@ -83,6 +83,7 @@ import {
   type BackupManifest,
 } from "./backup-common.ts";
 import { mirrorKeyOf } from "./backup-run.ts";
+import { SNAPSHOT_BUCKET_CATALOG_SQL, TEMPLATE_DOC_PREFIX } from "./blob-catalog.ts";
 import { parseDatabaseUrl, resolvePgTools, type PgConnection, type PgTools } from "./pg-tools.ts";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -120,7 +121,7 @@ export function urlForDatabase(databaseUrl: string, database: string): string {
  */
 async function runFkTest(databaseUrl: string): Promise<{ code: number; tail: string }> {
   return await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(SCRIPTS_DIR, "db-fk-test.ts")], {
+    const child = spawn(process.execPath, [join(SCRIPTS_DIR, "db-fk-test.ts"), "--restored"], {
       env: { ...process.env, DATABASE_URL: databaseUrl },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -151,17 +152,22 @@ export interface DrillInput {
   mirror: { store: ObjectStore; snapshotsBucket: string };
 }
 
-/** ردیف‌های `board_snapshots`ِ یک دیتابیس به‌صورتِ `storage_key → byte_size`. */
-async function snapshotCatalog(tools: PgTools, database: string): Promise<Map<string, number>> {
+/** کاتالوگِ باکتِ snapshots (snapshot، نسخه و قالب) به‌صورتِ `storage_key → byte_size`؛ قالب اندازه‌ی ثبت‌شده ندارد ⇒ `null`. */
+async function snapshotCatalog(
+  tools: PgTools,
+  database: string,
+): Promise<Map<string, number | null>> {
   const out = await tools.psql(
     database,
-    "SELECT storage_key || '|' || byte_size::text FROM board_snapshots ORDER BY storage_key",
+    `SELECT storage_key || '|' || COALESCE(byte_size::text, '') FROM (${SNAPSHOT_BUCKET_CATALOG_SQL}) c
+      ORDER BY storage_key`,
   );
-  const map = new Map<string, number>();
+  const map = new Map<string, number | null>();
   for (const line of out.split(/\r?\n/)) {
     const idx = line.lastIndexOf("|");
     if (idx <= 0) continue;
-    map.set(line.slice(0, idx).trim(), Number(line.slice(idx + 1)));
+    const size = line.slice(idx + 1).trim();
+    map.set(line.slice(0, idx).trim(), size === "" ? null : Number(size));
   }
   return map;
 }
@@ -297,7 +303,7 @@ export async function runDrill(input: DrillInput): Promise<Check[]> {
     );
 
     // ── ۶: ★★ M6 — بایت‌های snapshot در آینه‌ی پشتیبان ───────────────────
-    let catalog = new Map<string, number>();
+    let catalog = new Map<string, number | null>();
     try {
       catalog = await snapshotCatalog(tools, drillDb);
     } catch (error) {
@@ -310,18 +316,19 @@ export async function runDrill(input: DrillInput): Promise<Check[]> {
         mirrorKeyOf(input.mirror.snapshotsBucket, storageKey),
       );
       if (head === null) noBytes.push(`${storageKey} (در آینه نیست)`);
-      else if (head.size !== byteSize)
+      else if (byteSize !== null && head.size !== byteSize)
         noBytes.push(`${storageKey} (${String(head.size)}B ≠ ${String(byteSize)}B)`);
     }
-    const bytesVacuous = catalog.size === 0;
+    // ★ M7: قالب محتوای هیچ بوردی نیست، پس به‌تنهایی این چک را از پوچی درنمی‌آورد.
+    const bytesVacuous = [...catalog.keys()].every((k) => k.startsWith(TEMPLATE_DOC_PREFIX));
     add(
       "bytes",
-      "★★ هر snapshotِ دیتابیسِ بازیابی‌شده در آینه‌ی پشتیبان بایت دارد (محتوای بورد، نه فقط ردیف)",
+      "★★ هر سندِ دیتابیسِ بازیابی‌شده (snapshot، نسخه و قالب) در آینه‌ی پشتیبان بایت دارد (محتوا، نه فقط ردیف)",
       noBytes.length === 0 && !bytesVacuous,
       bytesVacuous
-        ? "هیچ ردیفِ board_snapshots نیست — تا اولین فشرده‌سازی، این مشق محتوای هیچ بوردی را اثبات نمی‌کند"
+        ? "نه snapshotی هست و نه نسخه‌ای — تا اولین فشرده‌سازی یا اولین نسخه، این مشق محتوای هیچ بوردی را اثبات نمی‌کند"
         : noBytes.length === 0
-          ? `${String(catalog.size)} snapshot، همه در آینه با همان اندازه`
+          ? `${String(catalog.size)} سند (snapshot، نسخه و قالب)، همه در آینه با همان اندازه`
           : `${String(noBytes.length)} از ${String(catalog.size)} بی‌بایت: ${noBytes.slice(0, 3).join(" · ")}`,
     );
 
@@ -356,7 +363,7 @@ async function manifestFor(
 }
 
 /**
- * ★★ خودآزمون: چهار سناریو، و برای هر شکست **کدام چک** باید بگیردش.
+ * ★★ خودآزمون: شش سناریو، و برای هر شکست **کدام چک** باید بگیردش.
  *
  * ⚠️ صرفِ «قرمز شد» کافی نیست. اگر پشتیبانِ `--schema-only` به‌خاطرِ sha256 قرمز شود،
  * چکِ شمارشِ ردیف هنوز اثبات نشده — همان اشتباهی که فاز ۴ در گیتِ ایمیج گرفت.
@@ -401,12 +408,14 @@ async function selfTest(
       const store = createMemoryObjectStore();
       for (const [key, size] of liveCatalog) {
         if (key === omit) continue;
-        await store.putObject(mirrorKeyOf(SNAPSHOTS_BUCKET, key), new Uint8Array(size));
+        await store.putObject(mirrorKeyOf(SNAPSHOTS_BUCKET, key), new Uint8Array(size ?? 1));
       }
       return store;
     };
     const fullMirror = { store: await buildMirror(), snapshotsBucket: SNAPSHOTS_BUCKET };
-    if (liveCatalog.size === 0) {
+    // ★ M7: کلیدِ **بورد**، نه قالب: مسیرِ محصولِ این سناریو snapshotِ بورد است، و قالب‌ها به‌تنهایی vacuous‌اند.
+    const boardKey = [...liveCatalog.keys()].find((k) => !k.startsWith(TEMPLATE_DOC_PREFIX));
+    if (boardKey === undefined) {
       throw new Error(
         "خودآزمونِ مشق به دستِ‌کم یک ردیفِ board_snapshots در دیتابیسِ مبدأ نیاز دارد " +
           "(چکِ bytes وگرنه vacuous است). اول `pnpm rt:compaction` را بزن.",
@@ -589,7 +598,7 @@ async function selfTest(
     // همان probe ۱٫۸ی M6، این‌بار به‌عنوانِ گیت: dump سالم، schema سالم، ردیف‌ها سالم، FK سالم —
     // و یکی از snapshotهایی که دیتابیس می‌شناسد در آینه نیست. تا M6 این مشق سبز می‌مانْد.
     {
-      const omitted = [...liveCatalog.keys()][0]!;
+      const omitted = boardKey;
       const checks = await runDrill({
         tools,
         connection,

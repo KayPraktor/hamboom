@@ -657,17 +657,23 @@ body {
 }
 
 .invite__link {
+  display: grid;
+  gap: 6px;
+  max-inline-size: 560px;
   margin-block-start: 10px;
-  font-size: 13px;
-  color: var(--hb-muted);
 }
 
-.invite__link code {
-  padding-inline: 6px;
-  padding-block: 2px;
-  color: var(--hb-fg);
-  background: var(--hb-bg);
-  border-radius: 4px;
+.link-field {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  align-self: stretch;
+}
+
+.link-field__text {
+  flex: 1;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
 }
 
 /* ── کارتِ بورد: بخشِ بازکردن یک لینک است ─────────────────── */
@@ -791,6 +797,127 @@ body {
   background: var(--hb-border);
 }
 
+/* ── گالریِ «بوردِ جدید» ─────────────────────────────────────── */
+.new-board {
+  inline-size: min(960px, calc(100vw - 32px));
+  max-block-size: min(720px, calc(100dvh - 32px));
+  padding: 0;
+  color: var(--hb-fg);
+  background: var(--hb-bg);
+  border: 1px solid var(--hb-border);
+  border-radius: var(--hb-radius);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
+}
+
+.new-board::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.new-board__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: stretch;
+  padding: 20px;
+}
+
+.new-board__head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.new-board__head h2 {
+  margin-block: 0;
+  font-size: 18px;
+}
+
+.new-board__team {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--hb-muted);
+}
+
+.new-board__hint {
+  margin-block: 0;
+  font-size: 13px;
+  color: var(--hb-muted);
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 8px;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: var(--hb-surface);
+  border: 1px solid var(--hb-border);
+  border-radius: var(--hb-radius);
+  cursor: pointer;
+}
+
+.template-card:hover:not(:disabled),
+.template-card:focus-visible {
+  border-color: var(--hb-accent);
+}
+
+.template-card:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* زمینه در تمِ تیره هم سفید می‌مانَد: خودِ بوم سفید است و تصویر همان را نشان می‌دهد. */
+.template-card__image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  aspect-ratio: 16 / 10;
+  margin-block-end: 4px;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 6px;
+}
+
+.template-card__image img {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 6px;
+  object-fit: contain;
+}
+
+.template-card__blank {
+  font-size: 40px;
+  line-height: 1;
+  color: #6b7280;
+}
+
+.template-card__title {
+  font-weight: 600;
+}
+
+.template-card__text {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--hb-muted);
+}
+
 /* ── کارتِ سطلِ بازیافت ─────────────────────────────────────── */
 .board-card--trashed {
   opacity: 0.85;
@@ -814,6 +941,7 @@ body {
 
 .board-canvas {
   position: relative;
+  outline: none; /* فوکوسِ برنامه‌ای می‌گیرد، نه با Tab */
   block-size: 100%;
   inline-size: 100%;
   overflow: hidden;
@@ -937,6 +1065,8 @@ body {
 .board-menu {
   inset-inline-start: 0;
   inset-inline-end: auto;
+  /* فقط بلندیِ صفحه سقف است: با هر سقفِ ثابت، گزینه‌ی بعدی که اضافه شود «حذفِ بورد» را زیرِ اسکرول پنهان می‌کند. */
+  max-block-size: calc(100dvh - 80px);
 }
 
 .board-menu__item {
@@ -952,6 +1082,471 @@ body {
   text-align: center;
 }
 
+/* پنلِ خروجی: همان جا و قابِ منوی ⋯، ولی فرم است نه فهرستِ فرمان. */
+.export-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  inline-size: 260px;
+  padding: 12px;
+}
+
+.export-panel__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+  border: none;
+}
+
+.export-panel__group legend {
+  padding: 0;
+  margin-block-end: 4px;
+  font-size: 12px;
+  color: var(--hb-muted);
+}
+
+.export-panel__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--hb-muted);
+}
+
+.export-panel__choice,
+.export-panel__check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* ── اشتراک‌گذاری (M7 فاز ۶) ── */
+.share-panel {
+  inline-size: min(360px, calc(100vw - 48px));
+  max-block-size: calc(100dvh - 80px);
+}
+
+.share-panel p {
+  margin-block: 0;
+}
+
+.share-panel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.share-panel__section + .share-panel__section {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--hb-border);
+}
+
+.share-panel__modes {
+  flex-direction: column;
+}
+
+.share-panel__warning {
+  align-self: stretch;
+  padding-inline: 10px;
+  padding-block: 8px;
+  font-size: 13px;
+  background: var(--hb-surface);
+  border-inline-start: 3px solid var(--hb-danger);
+  border-radius: 6px;
+}
+
+.share-panel__person {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  align-self: stretch;
+}
+
+.share-panel__name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── تاریخچه‌ی نسخه (M7 فاز ۵) ── */
+.versions-panel {
+  inline-size: 300px;
+}
+
+.versions-panel__form {
+  display: flex;
+  gap: 8px;
+}
+
+.versions-panel__form .input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.versions-list {
+  max-block-size: min(50vh, 420px);
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.versions-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.versions-list__title {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.versions-list__meta {
+  font-size: 12px;
+  color: var(--hb-muted);
+}
+
+.version-preview {
+  inline-size: calc(100vw - 48px);
+  max-inline-size: none;
+  block-size: calc(100dvh - 48px);
+  max-block-size: none;
+  padding: 0;
+  color: var(--hb-fg);
+  background: var(--hb-bg);
+  border: 1px solid var(--hb-border);
+  border-radius: var(--hb-radius);
+}
+
+.version-preview::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.version-preview__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  block-size: 100%;
+  padding: 16px;
+}
+
+.version-preview__inner p {
+  margin-block: 0;
+}
+
+.version-preview__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.version-preview__head h2 {
+  margin-block: 0;
+  font-size: 18px;
+}
+
+.version-preview__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.version-preview__canvas {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+  border: 1px solid var(--hb-border);
+  border-radius: 8px;
+}
+
+/* ── کامنت (M7 فاز ۶) ── */
+
+/* سنجاق‌ها: فضای مختصاتِ بوم، پس چپ‌به‌راست (استثنای P6، مثلِ `.hb-peer-cursors`). زیرِ همه‌ی کنترل‌ها می‌نشینند. */
+.comment-pins {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  direction: ltr;
+}
+
+/* نوکِ سنجاق (گوشه‌ی تیزِ پایین) روی خودِ نقطه می‌نشیند؛ فاصله‌ی منفی ارتفاعِ خودش است. */
+.comment-pin {
+  position: absolute;
+  inset-block-start: -32px;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #17181c;
+  background: var(--hb-border);
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  border-end-start-radius: 3px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.comment-pin.is-resolved {
+  color: var(--hb-muted);
+  background: var(--hb-surface);
+}
+
+.comment-pin.is-open {
+  outline: 3px solid var(--hb-accent);
+}
+
+.comment-pin.is-draft {
+  color: var(--hb-accent-fg);
+  background: var(--hb-accent);
+  pointer-events: none;
+}
+
+.comment-pin:focus-visible {
+  outline: 3px solid var(--hb-accent);
+  outline-offset: 2px;
+}
+
+/* موتور نشانگر را با استایلِ درون‌خطی می‌گذارد، پس بدونِ `!important` دیده نمی‌شود. */
+.board-canvas--commenting canvas {
+  cursor: crosshair !important;
+}
+
+.board-comment-tool {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--hb-overlay-gap, 16px);
+  z-index: 6;
+  color: var(--hb-fg);
+  background: var(--hb-surface);
+  border-color: var(--hb-border);
+  transform: translateY(-50%);
+}
+
+.board-comment-tool[aria-pressed="true"] {
+  color: var(--hb-accent-fg);
+  background: var(--hb-accent);
+}
+
+.board-hint {
+  position: absolute;
+  inset-block-end: 72px;
+  inset-inline: 0;
+  z-index: 6;
+  inline-size: fit-content;
+  max-inline-size: 90%;
+  padding-inline: 14px;
+  padding-block: 8px;
+  margin-block: 0;
+  margin-inline: auto;
+  font-size: 13px;
+  background: var(--hb-bg);
+  border: 1px solid var(--hb-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  pointer-events: none;
+}
+
+/* عرضش با `COMMENT_PANEL_WIDTH` در BoardPage می‌خوانَد. */
+.comment-panel {
+  position: absolute;
+  inset-block: 64px 72px;
+  inset-inline-end: 12px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  inline-size: min(320px, calc(100% - 24px));
+  block-size: fit-content;
+  max-block-size: calc(100% - 136px);
+  padding: 12px;
+  font-size: 14px;
+  background: var(--hb-bg);
+  border: 1px solid var(--hb-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.comment-panel:focus {
+  outline: none; /* فوکوسِ برنامه‌ای می‌گیرد، نه با Tab */
+}
+
+.comment-panel p {
+  margin-block: 0;
+}
+
+.comment-panel__head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.comment-panel__head h2 {
+  flex: 1;
+  margin-block: 0;
+  font-size: 15px;
+}
+
+.comment-panel__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--hb-fg);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.comment-panel__icon:hover {
+  background: var(--hb-surface);
+}
+
+.comment-panel__resolved {
+  padding-inline: 10px;
+  padding-block: 8px;
+  font-size: 13px;
+  background: var(--hb-surface);
+  border-radius: 8px;
+}
+
+.comment-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-block-size: 0;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.comment__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--hb-muted);
+}
+
+.comment__meta strong {
+  font-size: 13px;
+  color: var(--hb-fg);
+}
+
+.comment__body {
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.comment__mention {
+  font-weight: 600;
+  color: var(--hb-accent);
+}
+
+.comment__actions {
+  display: flex;
+  gap: 12px;
+}
+
+.link-btn {
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--hb-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--hb-fg);
+  text-decoration: underline;
+}
+
+.comment-composer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-composer__box {
+  position: relative;
+}
+
+.comment-composer__input {
+  inline-size: 100%;
+  font-size: 14px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.comment-composer__actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* رو به بالا باز می‌شود: جعبه‌ی نوشتن معمولاً پایینِ پنل است. */
+.comment-suggestions {
+  position: absolute;
+  inset-block-end: calc(100% + 4px);
+  inset-inline: 0;
+  z-index: 1;
+  max-block-size: 200px;
+  padding: 4px;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--hb-bg);
+  border: 1px solid var(--hb-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.comment-suggestions__item {
+  padding-inline: 8px;
+  padding-block: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.comment-suggestions__item.is-active,
+.comment-suggestions__item:hover {
+  background: var(--hb-surface);
+}
+
 .board-notice {
   padding-inline: 14px;
   padding-block: 8px;
@@ -960,6 +1555,12 @@ body {
   background: color-mix(in srgb, var(--hb-danger) 12%, transparent);
   border: 1px solid var(--hb-danger);
   border-radius: 8px;
+}
+
+/* خبرِ یک کارِ انجام‌شده، نه خطا. */
+.board-notice--info {
+  color: var(--hb-fg);
+  border-color: var(--hb-border);
 }
 
 /* نوتیسِ شناور — بالا-وسط، مستقل از جهت (inset-inline:0 + margin auto). */
@@ -1355,6 +1956,82 @@ body {
 
 .app-header__link:hover {
   color: var(--hb-fg);
+}
+
+/* ── منشن‌های من (M7 فاز ۶) ─────────────────────────────────────────────── */
+.mentions-link {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 30px;
+  block-size: 30px;
+  padding-inline: 6px;
+  font-size: 16px;
+  color: var(--hb-fg);
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.mentions-link:hover {
+  background: color-mix(in srgb, var(--hb-fg) 8%, transparent);
+}
+
+.mentions-link__count {
+  min-inline-size: 18px;
+  padding-inline: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #fff;
+  text-align: center;
+  background: var(--hb-accent);
+  border-radius: 9px;
+}
+
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-inline-size: 720px;
+  margin-inline: auto;
+}
+
+.mention-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-inline: 14px;
+  padding-block: 12px;
+  color: inherit;
+  text-decoration: none;
+  background: var(--hb-surface);
+  border: 1px solid var(--hb-border);
+  border-radius: 8px;
+}
+
+.mention-row:hover {
+  border-color: var(--hb-accent);
+}
+
+.mention-row.is-unread {
+  border-inline-start: 3px solid var(--hb-accent);
+}
+
+.mention-row__unread {
+  margin-inline-start: auto;
+  font-weight: 600;
+  color: var(--hb-accent);
+}
+
+.mention-row__body {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 /* ── پنلِ ادمین (M6 فاز ۳) ──────────────────────────────────────────────── */

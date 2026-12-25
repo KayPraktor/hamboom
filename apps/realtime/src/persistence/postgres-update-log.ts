@@ -41,6 +41,30 @@ import type { AppendedUpdate, UpdateLog } from "./update-log.ts";
 const MAX_SEQ_RETRIES = 5;
 const UNIQUE_VIOLATION = "23505";
 
+/**
+ * سقفِ یک دسته. ردیف برای اینکه یک `INSERT` کوتاه بمانَد، و بایت برای اینکه چند جای‌گذاریِ
+ * بزرگِ هم‌زمان یک پیامِ ده‌ها مگابایتی به دیتابیس نسازد.
+ */
+const MAX_BATCH_ROWS = 256;
+const MAX_BATCH_BYTES = 4 * 1024 * 1024;
+
+/**
+ * خطایی که از **خودِ یک ردیف** می‌آید (کلاس‌های ۲۲ و ۲۳ِ SQLSTATE: داده‌ی نامعتبر، نقضِ قید)، نه از
+ * قطع‌شدنِ دیتابیس. فقط این‌ها ارزشِ «ردیف به ردیف دوباره بنویس» را دارند.
+ */
+function isRowError(cause: unknown): boolean {
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^2[23]/.test(code);
+}
+
+/** یک تغییرِ منتظرِ نوشتن. */
+interface QueuedAppend {
+  bytes: Buffer;
+  user: string | null;
+  resolve: (appended: AppendedUpdate) => void;
+  reject: (cause: unknown) => void;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -84,49 +108,75 @@ export function createPostgresUpdateLog({
    * ⚠️ و در تستِ گام ۴٫۳ هرگز دیده نمی‌شد: آنجا **یک** update بود. همزمانی
    * چیزی است که فقط با بار دیده می‌شود.
    *
-   * ★ پس تخصیصِ `seq` برای هر بورد **سریالی** است. سه سود دارد و یک هزینه:
+   * ★ پس تخصیصِ `seq` برای هر بورد **سریالی** است. سه سود دارد:
    *   ۱. برخورد از بین می‌رود، نه اینکه با تلاشِ بیشتر پنهان شود.
    *   ۲. ترتیبِ نوشتن = ترتیبِ رسیدن، پس `since` هم همان ترتیب را می‌دهد.
    *   ۳. `room.seq` دیگر عقب نمی‌رود (پیش‌تر یک appendِ کندترِ با seqِ کوچک‌تر
    *      عددِ بزرگ‌ترِ قبلی را بازمی‌نوشت و «ذخیره شد» پس می‌رفت).
-   *   ⚠️ هزینه: نوشتنِ یک بورد موازی نمی‌شود. برای یک بورد اشکالی ندارد —
-   *      قفلِ صاحبِ گام ۴٫۷ همین را در سطحِ نود رسمی می‌کند — ولی بوردهای
-   *      مختلف همچنان کاملاً موازی‌اند، چون صف **به‌ازای بورد** است.
+   * بوردهای مختلف همچنان کاملاً موازی‌اند، چون صف **به‌ازای بورد** است.
    *
+   * ── ★★ و هر چه حینِ یک نوشتن برسد **با هم** می‌رود (M7 ۷٫۵، [ADR-079](../../../../ARCHITECTURE_DECISIONS.md#adr-079)) ──
+   *
+   * تا اینجا این صف «یکی‌یکی» بود و هزینه‌اش «اشکالی ندارد» نوشته شده بود. بارِ ۵۰ نفره نشان
+   * داد دارد: هر نوشتن منتظرِ دیسک می‌مانَد، پس یک بورد از ~۱۹۰ تغییر در ثانیه بیشتر نمی‌کشید و
+   * بالاترش تاخیر **بی‌کران** بالا می‌رفت (میانه‌ی ۲ تا ۶ ثانیه)، با پردازنده‌ای که پر نبود.
+   * حالا اولین تغییرِ یک بوردِ آرام مثلِ قبل بی‌معطلی و تنها می‌رود، و فقط آنهایی که پشتِ یک
+   * نوشتنِ در جریان مانده‌اند یک دستور می‌شوند.
+   *
+   * ⚠️ ADR-009 دست نخورده: هیچ `append`ی پیش از commitِ دستورِ **خودش** resolve نمی‌شود.
+   * ⚠️ یک دستور یعنی یک سرنوشت، پس ردیفِ خرابِ یک نفر (کاربری که وسطِ کار حذف شده) کلِ دسته را
+   *    رد می‌کند؛ آن‌وقت و فقط آن‌وقت دسته ردیف به ردیف نوشته می‌شود تا بقیه قربانی نشوند.
    * ⚠️ ایندکسِ یکتا و تلاشِ دوباره **نمی‌مانند برای زینت**: این صف فقط داخلِ یک
-   * فرایند است. دو نودِ همزمان باز هم به هم می‌رسند، و آنجا ایندکس تنها سدِ
-   * باقی‌مانده است تا وقتی ۴٫۷ قفلِ صاحب را بیاورد.
+   *    فرایند است. دو نودِ همزمان باز هم به هم می‌رسند.
    */
-  const queues = new Map<string, Promise<unknown>>();
+  const waiting = new Map<string, QueuedAppend[]>();
 
-  function enqueue<T>(boardId: string, task: () => Promise<T>): Promise<T> {
-    const prior = queues.get(boardId) ?? Promise.resolve();
-    // ⚠️ `then(task, task)`: نوبتِ بعدی نباید به موفقیتِ قبلی گره بخورد، وگرنه
-    //    یک شکست کلِ صفِ آن بورد را تا ابد می‌خواباند.
-    const next = prior.then(task, task);
-    const guarded = next.catch(() => undefined);
-    queues.set(boardId, guarded);
+  /** تا وقتی چیزی مانده بنویس. وجودِ کلید در نقشه یعنی «نوشتنی در جریان است». */
+  async function drain(boardId: string, first: QueuedAppend): Promise<void> {
+    const queue: QueuedAppend[] = [];
+    waiting.set(boardId, queue);
+    let batch = [first];
+    while (batch.length > 0) {
+      await settle(boardId, batch);
+      batch = takeBatch(queue);
+    }
     // صف را رها کن وقتی خالی شد، وگرنه نقشه به تعدادِ بوردهای دیده‌شده رشد می‌کند.
-    void guarded.then(() => {
-      if (queues.get(boardId) === guarded) queues.delete(boardId);
-    });
-    return next;
+    waiting.delete(boardId);
   }
 
-  /** خودِ نوشتن — همیشه از راهِ `enqueue` صدا زده می‌شود، هرگز مستقیم. */
-  async function appendNow(
-    boardId: string,
-    payload: Uint8Array,
-    originUserId: string | null,
-  ): Promise<AppendedUpdate> {
-    const bytes = Buffer.from(payload);
-    const auditUser = auditableUserId(originUserId);
-    if (originUserId !== null && auditUser === null && !warnedAboutSub) {
-      warnedAboutSub = true;
-      // ★ ساکت نمی‌مانَد: ممیزی از دست می‌رود و باید دیده شود — ولی دوام
-      //   قربانیِ آن نمی‌شود.
-      logger.warn("‏sub توکن uuid نیست؛ origin_user_id خالی ثبت می‌شود", { boardId });
+  function takeBatch(queue: QueuedAppend[]): QueuedAppend[] {
+    let bytes = 0;
+    let count = 0;
+    for (const item of queue) {
+      bytes += item.bytes.byteLength;
+      // ★ اولی همیشه می‌رود، حتی اگر خودش از سقف بزرگ‌تر باشد.
+      if (count === MAX_BATCH_ROWS || (count > 0 && bytes > MAX_BATCH_BYTES)) break;
+      count++;
     }
+    return queue.splice(0, count);
+  }
+
+  /** یک دسته را بنویس و جوابِ **هر** صدازننده را بده. هرگز reject نمی‌شود، پس صف نمی‌خوابد. */
+  async function settle(boardId: string, batch: QueuedAppend[]): Promise<void> {
+    try {
+      const appended = await insert(boardId, batch);
+      batch.forEach((item, i) => item.resolve(appended[i]!));
+    } catch (cause) {
+      if (batch.length > 1 && isRowError(cause)) {
+        for (const item of batch) await settle(boardId, [item]);
+        return;
+      }
+      for (const item of batch) item.reject(cause);
+    }
+  }
+
+  /** خودِ نوشتن — یک دستور برای کلِ دسته، ردیف‌ها به ترتیبِ رسیدن. */
+  async function insert(boardId: string, batch: QueuedAppend[]): Promise<AppendedUpdate[]> {
+    const params: unknown[] = [boardId];
+    const values = batch.map((item, i) => {
+      const at = params.push(item.bytes, item.bytes.byteLength, item.user);
+      return `(${String(i + 1)}, $${String(at - 2)}::bytea, $${String(at - 1)}::int, $${String(at)}::uuid)`;
+    });
 
     for (let attempt = 1; attempt <= MAX_SEQ_RETRIES; attempt++) {
       try {
@@ -136,15 +186,20 @@ export function createPostgresUpdateLog({
                     GREATEST(
                       COALESCE((SELECT MAX(seq) FROM board_updates WHERE board_id = $1), 0),
                       COALESCE((SELECT MAX(seq_upto) FROM board_snapshots WHERE board_id = $1), 0)
-                    ) + 1,
-                    $2, $3, $4
+                    ) + v.ord,
+                    v.payload, v.byte_size, v.origin_user_id
+               FROM (VALUES ${values.join(", ")}) AS v(ord, payload, byte_size, origin_user_id)
              RETURNING seq, created_at`,
-          [boardId, bytes, bytes.byteLength, auditUser],
+          params,
         );
 
-        const row = result.rows[0];
-        if (!row) throw new Error("‏[hamboom] INSERT چیزی برنگرداند.");
-        return { seq: Number(row.seq), at: row.created_at.getTime() } satisfies AppendedUpdate;
+        if (result.rows.length !== batch.length) {
+          throw new Error("‏[hamboom] INSERT به تعدادِ دسته ردیف برنگرداند.");
+        }
+        // ★ Postgres ترتیبِ `RETURNING` را قول نمی‌دهد؛ ترتیبِ دسته همان ترتیبِ `seq` است.
+        return result.rows
+          .map((row) => ({ seq: Number(row.seq), at: row.created_at.getTime() }))
+          .sort((a, b) => a.seq - b.seq);
       } catch (cause) {
         const code = (cause as { code?: string } | null)?.code;
         // ★ فقط برخوردِ `seq` تلاشِ دوباره دارد؛ هر خطای دیگری باید بالا برود،
@@ -158,7 +213,19 @@ export function createPostgresUpdateLog({
 
   return {
     append(boardId, payload, originUserId) {
-      return enqueue(boardId, () => appendNow(boardId, payload, originUserId));
+      const user = auditableUserId(originUserId);
+      if (originUserId !== null && user === null && !warnedAboutSub) {
+        warnedAboutSub = true;
+        // ★ ساکت نمی‌مانَد: ممیزی از دست می‌رود و باید دیده شود — ولی دوام
+        //   قربانیِ آن نمی‌شود.
+        logger.warn("‏sub توکن uuid نیست؛ origin_user_id خالی ثبت می‌شود", { boardId });
+      }
+      return new Promise((resolve, reject) => {
+        const item: QueuedAppend = { bytes: Buffer.from(payload), user, resolve, reject };
+        const queue = waiting.get(boardId);
+        if (queue) queue.push(item);
+        else void drain(boardId, item);
+      });
     },
 
     async since(boardId, afterSeq, uptoSeq) {

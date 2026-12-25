@@ -9,17 +9,23 @@
  * پاسخِ `gatewayError`ِ درگاه، ستونِ `failure_code` که `settleLocked` دست نمی‌زند، و نردبانِ
  * `planSweep`. و دو نگهبانِ دیگر فقط در دیتابیس‌اند: `payments_transfer_ref_uq` و CHECKهای ۰۰۱۰.
  *
- * نُه چک:
+ * ده چک:
  *   ۱. ★★ دو تاییدِ هم‌زمان با هم‌پوشانیِ **اجباری** ⇒ یک اشتراک، یک ردیفِ ممیزی.
- *   ۲. ★★ ردیفِ **ادعاشده** هرچقدر هم کهنه، با sweep باطل **نمی‌شود**.
+ *   ۲. ★★ ردیفِ **ادعاشده** هرچقدر هم کهنه باطل **نمی‌شود** — نه با sweep، و نه وقتی خودِ نردبانِ
+ *      ابطال **مستقیم** رویش صدا زده شود (از ADR-075 به بعد sweep اصلاً سراغش نمی‌رود، پس نیمه‌ی اول
+ *      به‌تنهایی دیگر چیزی را اثبات نمی‌کند).
  *   ۳. ★★ بازپخشِ شماره‌ی مرجع ⇒ `TRANSFER_REF_TAKEN`، و پرداختِ دوم دست‌نخورده.
  *   ۴. مبلغِ ناهم‌خوان ⇒ `TRANSFER_AMOUNT_MISMATCH` و **هیچ** ستونی نوشته نمی‌شود.
  *   ۵. ★★ شکستِ عمدیِ audit ⇒ نه تایید می‌مانَد، نه اشتراک (ADR-067 §۱).
  *   ۶. ★ ردیفِ **بی‌ادعا**ی کهنه **باطل می‌شود** — نردبان هنوز کار می‌کند، فقط کورکورانه نه.
  *   ۷. sweepِ درگاهِ دیگر ردیفِ `card_transfer` را **نمی‌بیند**.
  *   ۸. ★★ دو تاییدِ **هم‌زمان** با یک شماره روی دو پرداختِ متفاوت ⇒ ایندکسِ یکتا یکی را رد می‌کند.
- *   ۹. ⚠️ **محدودیتِ ثبت‌شده** (۹٫۴): ردیف‌های ادعاشده‌ی بسته‌نشدنی دسته‌ی sweep را پر می‌کنند ⇒ ردیفِ
- *      رهاشده‌ی بی‌ادعا دیده نمی‌شود؛ با دسته‌ی جادار همان ردیف باطل می‌شود (کنترلِ مثبت).
+ *   ۹. ★★ ردیف‌های ادعاشده دسته‌ی sweep را **پر نمی‌کنند** ([ADR-075](../ARCHITECTURE_DECISIONS.md#adr-075)):
+ *      ردیفِ رهاشده‌ی بی‌ادعا با دسته‌ی ۲تایی هم دیده و باطل می‌شود، ادعاشده‌ها **شمرده** می‌شوند، و ردیفِ
+ *      تاییدشده‌ای که `pending` مانده بیرون نمی‌افتد. (تا M6 این چک برعکسش را assert می‌کرد.)
+ *  ۱۰. ★★ «ردِ ادعا» (ADR-075 §ب) در رقابت با تایید و با ادعای دوم، هر سه با هم‌پوشانیِ **اجباری**: ردیفِ
+ *      تسویه‌شده رد نمی‌شود، پولِ دیده‌شده به رد نمی‌بازد، شماره‌ی تازه‌ی کاربر پاک نمی‌شود، شکستِ ممیزی
+ *      ادعا را نگه می‌دارد — و ردیفِ ردشده را همان نردبانِ همیشگی می‌بندد.
  *
  * ⚠️⚠️ **چکِ ۸ از یک سبزِ دروغینِ گرفته‌شده زاده شد.** نگارشِ اول فقط چکِ ۳ را داشت؛ با
  * `DROP INDEX payments_transfer_ref_uq` روی دیتابیسِ زنده **سبز مانْد** — چون پیش‌چکِ
@@ -45,14 +51,15 @@ import pg from "pg";
 
 import type { AuditActor } from "../apps/api/src/audit.ts";
 import { createDbPool, withTransaction } from "../apps/api/src/plugins/db.ts";
-import { createCheckout } from "../apps/api/src/services/billing.ts";
+import { createCheckout, settlePayment } from "../apps/api/src/services/billing.ts";
 import {
   approveTransfer,
   claimTransfer,
   createCardTransferGatewayOn,
+  rejectClaim,
   type CardTransferSettings,
 } from "../apps/api/src/services/card-transfer.ts";
-import { runReconcile } from "../apps/api/src/services/reconcile.ts";
+import { expireStalePayment, runReconcile } from "../apps/api/src/services/reconcile.ts";
 
 interface CheckResult {
   name: string;
@@ -143,8 +150,8 @@ async function ensurePlan(pool: pg.Pool): Promise<string> {
   const code = "probe_transfer";
   await pool.query(
     `INSERT INTO plans (code, name, description, price_monthly_rial, price_yearly_rial,
-                        max_members, max_boards, max_storage_bytes, features, is_active, sort_order)
-     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', 1990000, 19900000, 10, -1, 1073741824, '[]'::jsonb, true, 96)
+                        max_members, max_boards, max_storage_bytes, version_retention_days, features, is_active, sort_order)
+     VALUES ($1, 'پلنِ سنجه', 'فقط برای سنجه', 1990000, 19900000, 10, -1, 1073741824, 7, '[]'::jsonb, true, 96)
      ON CONFLICT (code) DO UPDATE SET is_active = true`,
     [code],
   );
@@ -286,11 +293,31 @@ async function main(): Promise<void> {
         "SELECT status, failure_code FROM payments WHERE id = $1",
         [p.paymentId],
       );
-      const ok = row.rows[0]?.status === "pending" && row.rows[0].failure_code === null;
+      // ★★ و حالا **مستقیم**: از ADR-075 دسته این ردیف را اصلاً برنمی‌دارد، پس دو sweepِ بالا حتی با
+      //    درگاهی که به ادعا «پرداخت نشده» بگوید هم سبز می‌ماندند. آنچه پولِ پایا را نگه می‌دارد خودِ
+      //    پاسخِ درگاه و نردبان است، و این‌جا همان دو صدا زده می‌شوند. دو بار، تا اگر اولی
+      //    `failure_code` نوشت دومی واقعاً به پله‌ی ابطال برسد.
+      const direct = [
+        (await settlePayment({ pool, gateway }, { by: "id", id: p.paymentId })).kind,
+        await expireStalePayment({ pool, gateway }, p.paymentId, "sweep"),
+        await expireStalePayment({ pool, gateway }, p.paymentId, "sweep"),
+      ];
+      const after = await pool.query<{ status: string; failure_code: string | null }>(
+        "SELECT status, failure_code FROM payments WHERE id = $1",
+        [p.paymentId],
+      );
+
+      const ok =
+        row.rows[0]?.status === "pending" &&
+        row.rows[0].failure_code === null &&
+        direct.every((kind) => kind === "unknown") &&
+        after.rows[0]?.status === "pending" &&
+        after.rows[0].failure_code === null;
       record(
-        "★★ ردیفِ ادعاشده‌ی یک‌ساله با دو sweep هم باطل نمی‌شود",
+        "★★ ردیفِ ادعاشده‌ی یک‌ساله باطل نمی‌شود — نه با sweep، نه با خودِ نردبانِ ابطال",
         ok,
         `وضعیت=${String(row.rows[0]?.status)} · failure_code=${String(row.rows[0]?.failure_code)}` +
+          ` · مستقیم=${direct.join("/")} ⇒ ${String(after.rows[0]?.status)}/${String(after.rows[0]?.failure_code)}` +
           (ok
             ? " ⇒ پاسخِ `gatewayError` ستون را دست‌نخورده گذاشت و پله ۳ی ADR-056 شلیک نکرد"
             : " ⇒ پولِ پایا که فردا می‌نشیند، ردیفش را باطل‌شده پیدا می‌کرد"),
@@ -558,15 +585,10 @@ async function main(): Promise<void> {
     }
   }
 
-  // ── ۹) ⚠️ محدودیتِ ثبت‌شده: ردیف‌های ادعاشده دسته‌ی sweep را پر می‌کنند ──
+  // ── ۹) ★★ ردیف‌های ادعاشده دسته‌ی sweep را پر نمی‌کنند (ADR-075 §الف) ──
   {
-    // ★★ این چک یک **محدودیت** را assert می‌کند، نه یک تضمین — همان الگوی «WSِ باز» در
-    //    `admin:access`. ردیفِ ادعاشده را نه sweep می‌بندد (عمداً — چکِ ۲) و نه «ابطالِ پرداخت»ِ
-    //    پنل (ناخواسته — `sdk:contract` چکِ ۵۳). پس برای همیشه `pending` می‌مانَد، و چون دسته‌ی
-    //    sweep «قدیمی‌ترین N ردیف» است، N ردیفِ این‌چنینی آشتی‌دهی را از دیدنِ **هر** ردیفِ دیگری
-    //    بازمی‌دارند — همان کلاسِ یافته‌ی ۶٫۵ (ردیف‌های حالتِ ناهم‌خوان)، این‌بار بدونِ راهِ خروج.
-    //    ⇒ روزی که این گپ بسته شد (ردِ ادعا از پنل، یا بیرون‌گذاشتنِ ادعاشده‌ها از دسته)، نیمه‌ی
-    //    اولِ این انتظار **برعکس** می‌شود، نه حذف. (یافته‌ی بازبینیِ خصمانه‌ی ۹٫۴.)
+    // ★ تا M6 همین چک **محدودیت** را assert می‌کرد: N ردیفِ ادعاشده‌ی بی‌پول آشتی‌دهی را از دیدنِ هر
+    //   ردیفِ دیگری بازمی‌داشت، و هر کاربرِ واردشده می‌توانست چنین ردیفی بسازد. با ADR-075 برعکس شد.
     const { userId, teamId } = await seedTeam(pool, "سنجه‌ی گرسنگیِ دسته");
     try {
       const claimed = [
@@ -577,47 +599,192 @@ async function main(): Promise<void> {
         await withTransaction(pool, async (tx) =>
           claimTransfer(tx, { paymentId: c.paymentId, ref: "ادعای بی‌پول", last4: null }),
         );
-        // ★ ده سال: این دو ردیف قدیمی‌ترینِ کلِ جدول‌اند، پس دسته‌ی ۲تایی **دقیقاً** همین‌هاست.
+        // ★ ده سال: این دو ردیف قدیمی‌ترینِ کلِ جدول‌اند، پس اگر وارد دسته شوند هر دو جا را می‌گیرند.
         await ageBy(pool, c.paymentId, 3650 * 24 * HOUR);
       }
+      // نُه سال: قدیمی‌ترین ردیفِ **بی‌ادعا**ی کلِ جدول — پس با دسته‌ی ۲تایی حتماً جا دارد و نتیجه به
+      // ردیف‌های به‌جامانده از اجراهای دیگر بسته نیست.
       const abandoned = await pendingTransfer(pool, gateway, teamId, userId, planCode);
-      await ageBy(pool, abandoned.paymentId, 48 * HOUR); // بی‌ادعا و بیرونِ پنجره ⇒ **باید** باطل شود
+      await ageBy(pool, abandoned.paymentId, 3285 * 24 * HOUR);
 
-      const base = { staleAfterMs: 1, expireAfterMs: 2, adoptOrphans: false, dryRun: false };
-      const first = await runReconcile({ pool, gateway }, { ...base, batchSize: 2 });
-      await runReconcile({ pool, gateway }, { ...base, batchSize: 2 });
+      const small = { staleAfterMs: 1, expireAfterMs: 2, adoptOrphans: false, dryRun: false, batchSize: 2 };
+      const first = await runReconcile({ pool, gateway }, small);
+      await runReconcile({ pool, gateway }, small);
       const seen = first.decisions.some((d) => d.paymentId === abandoned.paymentId);
-      const mid = await pool.query<{ status: string; failure_code: string | null }>(
-        "SELECT status, failure_code FROM payments WHERE id = $1",
-        [abandoned.paymentId],
-      );
-
-      // ★ کنترلِ مثبت: با دسته‌ای که **جا دارد**، همان ردیف با دو sweep باطل می‌شود. بدونِ این،
-      //   نیمه‌ی اول می‌توانست «هیچ‌چیز را نسنجیدن» باشد (ردیفی که به هر دلیلِ دیگری باطل‌نشدنی است).
-      const total = await pool.query<{ n: string }>(
-        "SELECT count(*)::bigint AS n FROM payments WHERE status = 'pending' AND gateway = $1 AND gateway_mode = $2",
-        [gateway.name, gateway.mode],
-      );
-      const wide = { ...base, batchSize: Number(total.rows[0]?.n ?? "0") + 1 };
-      await runReconcile({ pool, gateway }, wide);
-      await runReconcile({ pool, gateway }, wide);
+      const claimedSeen = first.decisions.some((d) => claimed.some((c) => c.paymentId === d.paymentId));
       const end = await statusOf(pool, abandoned.paymentId);
 
-      const starved = !seen && mid.rows[0]?.status === "pending" && mid.rows[0].failure_code === null;
-      const ok = starved && end !== "pending";
+      // ★ بیرون‌ماندن نباید **نامرئی‌شدن** باشد: عددِ گزارش همان عددِ دیتابیس است.
+      const waiting = await pool.query<{ n: string }>(
+        `SELECT count(*)::bigint AS n FROM payments
+          WHERE status = 'pending' AND gateway = $1 AND gateway_mode = $2
+            AND transfer_claimed_at IS NOT NULL AND transfer_approved_at IS NULL`,
+        [gateway.name, gateway.mode],
+      );
+      const counted = first.awaitingStaff === Number(waiting.rows[0]?.n ?? "-1") && first.awaitingStaff >= 2;
+
+      // ★ مرزِ دیگر: ردیفی که **هم** ادعا دارد **هم** تاییدِ staff ولی هنوز `pending` است. از مسیرِ محصول
+      //   ساخته نمی‌شود (تایید و فعال‌سازی یک تراکنش‌اند)؛ اگر روزی دیده شد، sweep باید نجاتش بدهد.
+      const stuck = claimed[0]!;
+      await pool.query(
+        `UPDATE payments SET transfer_ref = $2, transfer_approved_by = $3, transfer_approved_at = now()
+          WHERE id = $1`,
+        [stuck.paymentId, ref("STUCK"), userId],
+      );
+      await runReconcile({ pool, gateway }, small);
+      const rescued = await statusOf(pool, stuck.paymentId);
+
+      const ok = seen && !claimedSeen && end === "canceled" && counted && rescued === "paid";
       record(
-        "⚠️ محدودیتِ ثبت‌شده: دسته‌ای که با ردیفِ **ادعاشده** پر شود، ردیفِ رهاشده را نمی‌بیند",
+        "★★ ردیفِ ادعاشده دسته‌ی sweep را پر نمی‌کند — ردیفِ رهاشده باطل می‌شود و ادعاشده‌ها شمرده می‌شوند",
         ok,
-        `دسته‌ی ۲تایی: دیده‌شده=${String(first.scanned)} · ردیفِ رهاشده در تصمیم‌ها=${String(seen)} · ` +
-          `وضعیتش=${String(mid.rows[0]?.status)}/${String(mid.rows[0]?.failure_code)} · با دسته‌ی جادار: ${end}` +
-          (ok
-            ? " ⇒ ردیفِ ادعاشده‌ی بسته‌نشدنی sweep را گرسنه می‌کند (گپِ بازِ ADR-070)"
-            : starved
-              ? " ⇒ کنترلِ مثبت افتاد: ردیفِ رهاشده با دسته‌ی جادار هم باطل نشد"
-              : " ⇒ محدودیت دیگر برقرار نیست — اگر عمدی است، این انتظار را **برعکس** کن و سندها را به‌روز"),
+        `دسته‌ی ۲تایی: ردیفِ رهاشده در تصمیم‌ها=${String(seen)} و بعد از دو نوبت=${end} · ` +
+          `ادعاشده در تصمیم‌ها=${String(claimedSeen)} · منتظرِ staff: گزارش=${String(first.awaitingStaff)} دیتابیس=${String(waiting.rows[0]?.n)} · ` +
+          `تاییدشده‌ی جامانده=${rescued}` +
+          (ok ? " ⇒ صفِ آدم دیگر جاروب را گرسنه نمی‌کند" : " ⇒ گپِ ADR-075 باز است"),
       );
     } catch (error) {
-      failed("⚠️ گرسنگیِ دسته", error);
+      failed("★★ گرسنگیِ دسته", error);
+    } finally {
+      await cleanup(pool, teamId, userId);
+    }
+  }
+
+  // ── ۱۰) ★★ ردِ ادعا — رقابت‌ها، ممیزی، و بسته‌شدنِ ردیف (ADR-075 §ب) ──
+  {
+    const { userId, teamId } = await seedTeam(pool, "سنجه‌ی ردِ ادعا");
+    const HOLD_MS = 600;
+    const deps = { settings: SETTINGS, actor: actorFor(userId) };
+    const codeOf = (error: unknown): string =>
+      String((error as { code?: string }).code ?? (error as Error).message);
+    const claimRow = async (id: string): Promise<{ status: string; ref: string | null; last4: string | null }> => {
+      const { rows } = await pool.query<{ status: string; ref: string | null; last4: string | null }>(
+        `SELECT status, transfer_claimed_ref AS ref, transfer_claimed_last4 AS last4
+           FROM payments WHERE id = $1`,
+        [id],
+      );
+      return rows[0]!;
+    };
+    const claim = async (claimed: string): Promise<{ paymentId: string; amountRial: number }> => {
+      const p = await pendingTransfer(pool, gateway, teamId, userId, planCode);
+      await withTransaction(pool, async (tx) =>
+        claimTransfer(tx, { paymentId: p.paymentId, ref: claimed, last4: "4821" }),
+      );
+      return p;
+    };
+    const reject = async (paymentId: string, claimedRef: string, d = deps): Promise<string> => {
+      try {
+        await withTransaction(pool, async (tx) =>
+          rejectClaim(tx, d, { paymentId, claimedRef, reason: "در صورت‌حساب نبود" }),
+        );
+        return "ok";
+      } catch (error) {
+        return codeOf(error);
+      }
+    };
+    const approveIt = async (tx: pg.PoolClient, p: { paymentId: string; amountRial: number }, label: string) =>
+      approveTransfer(tx, deps, {
+        paymentId: p.paymentId,
+        ref: ref(label),
+        last4: null,
+        observedAmountRial: p.amountRial,
+        note: null,
+      });
+    /**
+     * ★★ `first` می‌نویسد و **commit نکرده** قفل را نگه می‌دارد؛ `second` همان لحظه شروع می‌شود.
+     * زمانِ `second` برمی‌گردد چون تنها مدرکِ هم‌پوشانی همان است: اگر صبر نکرده، رقابتی رخ نداده.
+     */
+    const race = async (
+      first: (tx: pg.PoolClient) => Promise<unknown>,
+      second: () => Promise<string>,
+    ): Promise<{ first: string; second: string; waitedMs: number }> => {
+      let written = (): void => {};
+      const hasWritten = new Promise<void>((r) => {
+        written = r;
+      });
+      const a = withTransaction(pool, async (tx) => {
+        await first(tx);
+        written();
+        await tx.query("SELECT pg_sleep($1)", [HOLD_MS / 1000]);
+        return "ok";
+      })
+        .catch(codeOf)
+        .finally(written); // سدّ حتی با شکستِ اولی هم باز می‌شود، وگرنه سنجه هنگ می‌کند
+      await hasWritten;
+      const startedAt = Date.now();
+      const secondResult = await second();
+      return { first: await a, second: secondResult, waitedMs: Date.now() - startedAt };
+    };
+
+    try {
+      // الف) تایید زودتر رسید ⇒ رد باید شکست بخورد و پرونده‌ی ردیفِ پرداخت‌شده دست نخورد.
+      const a = await claim("ادعای-الف");
+      const ra = await race(
+        async (tx) => approveIt(tx, a, "REJ-A"),
+        async () => reject(a.paymentId, "ادعای-الف"),
+      );
+      const rowA = await claimRow(a.paymentId);
+      const okA = ra.first === "ok" && ra.second === "INVALID_TRANSITION" && rowA.status === "paid" && rowA.ref === "ادعای-الف";
+
+      // ب) رد زودتر رسید ⇒ تایید **همچنان** کار می‌کند: پولی که دیده شد به یک رد نمی‌بازد.
+      const b = await claim("ادعای-ب");
+      const rb = await race(
+        async (tx) => rejectClaim(tx, deps, { paymentId: b.paymentId, claimedRef: "ادعای-ب", reason: "زود رد شد" }),
+        async () => withTransaction(pool, async (tx) => (await approveIt(tx, b, "REJ-B")).kind).catch(codeOf),
+      );
+      const rowB = await claimRow(b.paymentId);
+      const okB = rb.first === "ok" && rb.second === "activated" && rowB.status === "paid" && rowB.ref === null;
+
+      // ج) کاربر همان لحظه شماره‌اش را اصلاح کرد ⇒ ردِ شماره‌ی **قدیمی** نباید تازه را پاک کند.
+      const c = await claim("شماره-غلط");
+      const rc = await race(
+        async (tx) => claimTransfer(tx, { paymentId: c.paymentId, ref: "شماره-درست", last4: null }),
+        async () => reject(c.paymentId, "شماره-غلط"),
+      );
+      const rowC = await claimRow(c.paymentId);
+      const okC = rc.first === "ok" && rc.second === "CONFLICT" && rowC.ref === "شماره-درست" && rowC.status === "pending";
+
+      // د) شکستِ واقعیِ ممیزی (actorِ ناموجود ⇒ FK) ⇒ ادعا سرِ جایش می‌مانَد.
+      const d = await claim("ادعای-د");
+      const rd = await reject(d.paymentId, "ادعای-د", { settings: SETTINGS, actor: actorFor(randomUUID()) });
+      const okD = rd === "23503" && (await claimRow(d.paymentId)).ref === "ادعای-د";
+
+      // ه) مسیرِ عادی: ادعا پاک می‌شود، ردِ دوم چیزی برای رد ندارد، و **نردبان** ردیف را می‌بندد نه خودِ رد.
+      const e = await claim("ادعای-ه");
+      await ageBy(pool, e.paymentId, 3285 * 24 * HOUR);
+      const re = await reject(e.paymentId, "ادعای-ه");
+      const again = await reject(e.paymentId, "ادعای-ه");
+      const rowE = await claimRow(e.paymentId);
+      const policy = { staleAfterMs: 1, expireAfterMs: 2, adoptOrphans: false, dryRun: false, batchSize: 2 };
+      await runReconcile({ pool, gateway }, policy);
+      await runReconcile({ pool, gateway }, policy);
+      const endE = await statusOf(pool, e.paymentId);
+      const audit = await pool.query<{ metadata: Record<string, unknown> }>(
+        "SELECT metadata FROM audit_logs WHERE target_id = $1 AND action = 'payment.rejectClaim'",
+        [e.paymentId],
+      );
+      const meta = audit.rows[0]?.metadata ?? {};
+      const okAudit =
+        audit.rows.length === 1 &&
+        meta.claimedRef === "ادعای-ه" &&
+        meta.reason === "در صورت‌حساب نبود" &&
+        !JSON.stringify(meta).includes("4821"); // P7: چهار رقمِ کارت در ممیزی نمی‌نشیند
+      const okE =
+        re === "ok" && again === "INVALID_TRANSITION" && rowE.ref === null && rowE.last4 === null &&
+        rowE.status === "pending" && endE === "canceled";
+
+      const overlapped = [ra, rb, rc].every((r) => r.waitedMs >= HOLD_MS * 0.7);
+      const ok = okA && okB && okC && okD && okE && okAudit && overlapped;
+      record(
+        "★★ ردِ ادعا: به تایید نمی‌زند، شماره‌ی تازه را پاک نمی‌کند، بی‌ممیزی نمی‌مانَد، و ردیف بعدش بسته می‌شود",
+        ok,
+        `تایید→رد=${ra.second}/${rowA.status} · رد→تایید=${rb.first}→${rb.second}/${rowB.status} · ` +
+          `اصلاح→رد=${rc.second}/${String(rowC.ref)} · ممیزیِ شکسته=${rd} · عادی=${re}، دوباره=${again}، پایان=${endE} · ` +
+          `ممیزی=${String(okAudit)} · انتظارِ رقیب‌ها=${[ra, rb, rc].map((r) => r.waitedMs).join("/")}ms` +
+          (overlapped ? "" : " ⇒ هم‌پوشانی رخ نداد، پس این چک چیزی را اثبات نکرد"),
+      );
+    } catch (error) {
+      failed("★★ ردِ ادعا", error);
     } finally {
       await cleanup(pool, teamId, userId);
     }

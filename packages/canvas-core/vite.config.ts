@@ -19,6 +19,7 @@ export default defineConfig({
     // نام واقعی پکیج به‌جای مسیر نسبی، تا نگاشت exports هم آزموده شود.
     alias: [
       { find: /^@hamboom\/canvas-core\/sync$/, replacement: `${SRC}/sync/index.ts` },
+      { find: /^@hamboom\/canvas-core\/export$/, replacement: `${SRC}/export/index.ts` },
       { find: /^@hamboom\/canvas-core$/, replacement: `${SRC}/index.ts` },
     ],
   },

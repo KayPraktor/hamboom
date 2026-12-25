@@ -2,9 +2,11 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { Bench } from "./Bench";
+import { ExportProbe } from "./ExportProbe";
 import { Palette } from "./Palette";
 import { SpikeEditing } from "./SpikeEditing";
 import { SpikeText } from "./SpikeText";
+import { TemplateBuilder } from "./TemplateBuilder";
 // fonts.css عمداً اینجا نیست — از گام ۱٫۴ بخشی از خود پکیج است و
 // HamboomCanvas آن را import می‌کند.
 import "./styles.css";
@@ -18,6 +20,8 @@ const PAGES: Record<string, typeof App> = {
   "#spike-edit": SpikeEditing,
   "#palette": Palette,
   "#bench": Bench,
+  "#export": ExportProbe,
+  "#templates": TemplateBuilder,
 };
 const Page = PAGES[window.location.hash] ?? App;
 

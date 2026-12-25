@@ -260,4 +260,31 @@ describe("گاردهای بوتِ production (M5 فاز ۴)", () => {
     expect(app.registeredRoutes.length).toBeGreaterThan(0);
     await app.close();
   });
+
+  // M7 فاز ۷: مسیرهای کارت‌به‌کارت داخلِ همان شرطی افتاده بودند که صفحه‌ی درگاهِ ساختگی را بیرون نگه می‌دارد، پس مشتریِ
+  // production بعد از «پرداخت» ۴۰۴ می‌دید. هیچ گیتی ندید، چون همه‌شان اپ را بیرون از production می‌سازند.
+  it("★★★ production همان مسیرهای توسعه را دارد، فقط منهای صفحه‌ی درگاهِ ساختگی", async () => {
+    const routesOf = async (config: typeof TEST_CONFIG) => {
+      const app = await buildApp({ config, db: db() });
+      await app.close();
+      return new Set(app.registeredRoutes);
+    };
+    const [dev, live] = [
+      await routesOf(TEST_CONFIG),
+      await routesOf(
+        prod({
+          SMS_PROVIDER: "smsir",
+          SMS_IR_API_KEY: "9f3a7c1e4b8d2065af13ce97b402d85f",
+          SMS_IR_TEMPLATE_ID: 100_000,
+          PAYMENT_PROVIDER: "card_transfer",
+          CARD_TRANSFER_CARD_NUMBER: "6037990000000006",
+          CARD_TRANSFER_HOLDER_NAME: "نامِ آزمایشی",
+        }),
+      ),
+    ];
+    expect([...dev].filter((route) => !live.has(route))).toEqual([
+      "GET /billing/mock/pay/:authority",
+    ]);
+    expect([...live].filter((route) => !dev.has(route))).toEqual([]);
+  });
 });

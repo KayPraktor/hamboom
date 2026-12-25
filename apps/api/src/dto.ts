@@ -14,8 +14,13 @@ import type {
   Board,
   BoardMember,
   BoardSummary,
+  BoardVersion,
+  Comment,
+  CommentAnchor,
+  CommentThread,
   Folder,
   Invoice,
+  Mention,
   Plan,
   Subscription,
   Team,
@@ -296,6 +301,117 @@ export function toBoardSummary(r: BoardSummaryRow, myRole: BoardSummary["myRole"
     lastActivityAt: iso(r.last_activity_at),
     myRole,
     isFavorite: r.is_favorite,
+  };
+}
+
+// ── BoardVersion ────────────────────────────────────────────────────────
+export interface BoardVersionRow {
+  id: string;
+  kind: string;
+  label: string | null;
+  created_at: unknown;
+  expires_at: unknown;
+  creator_id: string | null;
+  display_name: string | null;
+  presence_color: string | null;
+}
+export function toBoardVersion(r: BoardVersionRow): BoardVersion {
+  return {
+    id: r.id,
+    kind: r.kind as BoardVersion["kind"],
+    label: r.label,
+    createdAt: iso(r.created_at),
+    createdBy:
+      r.creator_id === null
+        ? null
+        : toUserPublic({
+            id: r.creator_id,
+            display_name: r.display_name ?? "",
+            presence_color: r.presence_color ?? "",
+          }),
+    expiresAt: isoOrNull(r.expires_at),
+  };
+}
+
+// ── کامنت و منشن ────────────────────────────────────────────────────────
+export interface CommentRow {
+  id: string;
+  thread_id: string;
+  body: string;
+  created_at: unknown;
+  edited_at: unknown;
+  author: UserPublicRow;
+  mentions: UserPublicRow[];
+}
+export function toComment(r: CommentRow): Comment {
+  return {
+    id: r.id,
+    threadId: r.thread_id,
+    author: toUserPublic(r.author),
+    body: r.body,
+    mentions: r.mentions.map(toUserPublic),
+    createdAt: iso(r.created_at),
+    editedAt: isoOrNull(r.edited_at),
+  };
+}
+
+export interface CommentThreadRow {
+  id: string;
+  board_id: string;
+  anchor_kind: string;
+  element_id: string | null;
+  anchor_rel_x: number | null;
+  anchor_rel_y: number | null;
+  anchor_x: number;
+  anchor_y: number;
+  created_at: unknown;
+  resolved_at: unknown;
+  creator: UserPublicRow;
+  resolver: UserPublicRow | null;
+}
+export function toCommentThread(
+  r: CommentThreadRow,
+  comments: readonly CommentRow[],
+): CommentThread {
+  const at = { x: r.anchor_x, y: r.anchor_y };
+  const anchor: CommentAnchor =
+    r.element_id === null
+      ? { kind: "point", ...at }
+      : {
+          kind: "element",
+          elementId: r.element_id,
+          relX: r.anchor_rel_x ?? 0,
+          relY: r.anchor_rel_y ?? 0,
+          ...at,
+        };
+  return {
+    id: r.id,
+    boardId: r.board_id,
+    anchor,
+    createdBy: toUserPublic(r.creator),
+    createdAt: iso(r.created_at),
+    resolvedAt: isoOrNull(r.resolved_at),
+    resolvedBy: r.resolver === null ? null : toUserPublic(r.resolver),
+    comments: comments.map(toComment),
+  };
+}
+
+export interface MentionRow extends CommentRow {
+  board_id: string;
+  board_title: string;
+  read_at: unknown;
+}
+export function toMention(r: MentionRow): Mention {
+  return {
+    commentId: r.id,
+    threadId: r.thread_id,
+    boardId: r.board_id,
+    boardTitle: r.board_title,
+    author: toUserPublic(r.author),
+    body: r.body,
+    mentions: r.mentions.map(toUserPublic),
+    createdAt: iso(r.created_at),
+    readAt: isoOrNull(r.read_at),
   };
 }
 

@@ -178,11 +178,46 @@ function classifyExpression(expr: string): Verdict {
 // خواندن داده از pnpm
 // ─────────────────────────────────────────────────────────────
 
+type PnpmOutput = { grouped: Record<string, PnpmLicensePackage[]> } | { error: string };
+
+/**
+ * خروجیِ `pnpm licenses list --json` را می‌خوانَد — یا داده، یا **خطای خودِ pnpm**.
+ *
+ * ⚠️ pnpm خطایش را هم به‌شکلِ JSON در stdout می‌گذارد (`{"error":{"code","message"}}`)، پس «JSON بود» یعنی
+ * «داده بود» نیست. نگارشِ قبلی همان شیء را فهرستِ لایسنس می‌خواند و با `packages is not iterable` می‌افتاد.
+ */
+function readPnpmOutput(stdout: string, stderr: string): PnpmOutput {
+  const text = stdout.trim();
+  if (text === "") return stderr.trim() === "" ? { grouped: {} } : { error: stderr.trim() };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { error: text.slice(0, 500) };
+  }
+  if (Array.isArray(parsed)) {
+    // شکل قدیمی: آرایه‌ی تخت از پکیج‌ها
+    const grouped: Record<string, PnpmLicensePackage[]> = {};
+    for (const item of parsed as PnpmLicensePackage[]) {
+      const key = item.license ?? "Unknown";
+      (grouped[key] ??= []).push(item);
+    }
+    return { grouped };
+  }
+  const failure = (parsed as { error?: { code?: string; message?: string } }).error;
+  if (failure !== undefined && !Array.isArray(failure)) {
+    return { error: `${failure.code ?? "?"}: ${failure.message ?? ""}` };
+  }
+  return { grouped: parsed as Record<string, PnpmLicensePackage[]> };
+}
+
 function collectLicenses(scope: "prod" | "dev"): Record<string, PnpmLicensePackage[]> {
   // فرمان به‌صورت رشته‌ی ثابت ساخته می‌شود (بدون ورودی کاربر) — روی ویندوز
   // pnpm یک فایل .cmd است و بدون shell قابل اجرا نیست.
   const command = `pnpm licenses list --json --recursive ${scope === "prod" ? "--prod" : "--dev"}`;
   let stdout: string;
+  let stderr = "";
   try {
     stdout = execSync(command, {
       cwd: REPO_ROOT,
@@ -192,32 +227,26 @@ function collectLicenses(scope: "prod" | "dev"): Record<string, PnpmLicensePacka
     });
   } catch (error) {
     const err = error as { stdout?: string; stderr?: string; message?: string };
-    // وقتی هیچ وابستگی‌ای وجود ندارد pnpm ممکن است با کد غیرصفر خارج شود.
-    const out = (err.stdout ?? "").trim();
-    if (out === "" || out === "{}") return {};
-    if (out.startsWith("{") || out.startsWith("[")) {
-      stdout = out;
-    } else {
-      console.error(`✖ اجرای «${command}» شکست خورد.`);
-      console.error(err.stderr ?? err.message ?? String(error));
-      process.exit(2);
-    }
+    // وقتی هیچ وابستگی‌ای وجود ندارد pnpm ممکن است با کد غیرصفر خارج شود؛ آن حالت stderr ندارد.
+    stdout = err.stdout ?? "";
+    stderr = err.stderr ?? (stdout === "" ? (err.message ?? String(error)) : "");
   }
 
-  const trimmed = stdout.trim();
-  if (trimmed === "") return {};
-
-  const parsed: unknown = JSON.parse(trimmed);
-  if (Array.isArray(parsed)) {
-    // شکل قدیمی: آرایه‌ی تخت از پکیج‌ها
-    const grouped: Record<string, PnpmLicensePackage[]> = {};
-    for (const item of parsed as PnpmLicensePackage[]) {
-      const key = item.license ?? "Unknown";
-      (grouped[key] ??= []).push(item);
+  const result = readPnpmOutput(stdout, stderr);
+  if ("error" in result) {
+    console.error(
+      `✖ license-check: «${command}» شکست خورد، پس هیچ لایسنسی بررسی نشد.\n  ${result.error}`,
+    );
+    if (result.error.includes("ERR_PNPM_MISSING_PACKAGE_INDEX_FILE")) {
+      console.error(
+        "\n  این معمولاً تخلفِ لایسنس نیست: node_modules از یک انبارِ pnpm نصب شده و حالا pnpm انبارِ دیگری را" +
+          "\n  نگاه می‌کند. انبارِ نصب در node_modules/.modules.yaml (storeDir) نوشته شده؛ همان را بده:" +
+          "\n  npm_config_store_dir=<انبار> pnpm verify",
+      );
     }
-    return grouped;
+    process.exit(2);
   }
-  return parsed as Record<string, PnpmLicensePackage[]>;
+  return result.grouped;
 }
 
 function loadExceptions(): Map<string, ExceptionEntry> {
@@ -267,11 +296,36 @@ function selfTest(): void {
     }
   }
 
+  // ★ خواندنِ خروجیِ pnpm (M7 گام ۱٫۶). اولی همان JSONِ واقعی است که ۱۴۰۵/۱۰/۰۳ این گیت را با
+  //   «packages is not iterable» انداخت: قرمز بود، ولی هیچ‌کس از پیامش نمی‌فهمید چه شده.
+  const outputs: [string, string, string, string][] = [
+    [
+      "خطای pnpm در stdout",
+      '{"error":{"code":"ERR_PNPM_MISSING_PACKAGE_INDEX_FILE","message":"Failed to find"}}',
+      "",
+      "ERR_PNPM_MISSING_PACKAGE_INDEX_FILE: Failed to find",
+    ],
+    ["شکستِ بی‌خروجی، علت در stderr", "", "ERR_PNPM_NO_LOCKFILE", "ERR_PNPM_NO_LOCKFILE"],
+    ["خروجیِ غیرِ JSON", "Segmentation fault", "", "Segmentation fault"],
+    ["گروه‌بندیِ عادی", '{"MIT":[{"name":"a"}]}', "", ""],
+    ["آرایه‌ی تختِ قدیمی", '[{"name":"a","license":"MIT"}]', "", ""],
+    ["بدونِ هیچ وابستگی", "{}", "", ""],
+  ];
+  for (const [name, stdout, stderr, expected] of outputs) {
+    const result = readPnpmOutput(stdout, stderr);
+    const actual = "error" in result ? result.error : "";
+    if (actual !== expected) {
+      failed++;
+      console.error(`  ✖ ${name} → «${actual}» (انتظار: «${expected}»)`);
+    }
+  }
+
+  const total = cases.length + outputs.length;
   if (failed > 0) {
-    console.error(`\n✖ self-test: ${failed} از ${cases.length} مورد شکست خورد.`);
+    console.error(`\n✖ self-test: ${failed} از ${total} مورد شکست خورد.`);
     process.exit(1);
   }
-  console.log(`✔ self-test: هر ${cases.length} مورد ارزیاب SPDX درست است.`);
+  console.log(`✔ self-test: هر ${total} مورد درست است (ارزیابِ SPDX + خواندنِ خروجیِ pnpm).`);
 }
 
 function main(): void {
@@ -333,6 +387,11 @@ function main(): void {
 
   if (blocking.length === 0) {
     const total = [...summary.values()].reduce((a, b) => a + b, 0);
+    // ★ «هیچ پکیجی ندیدم» با «همه مجازند» یکی نیست؛ این ریپو صدها وابستگی دارد.
+    if (total === 0) {
+      console.error("✖ license-check: pnpm هیچ پکیجی گزارش نکرد — چیزی بررسی نشد.");
+      process.exit(2);
+    }
     console.log(`✔ license-check: ${total} پکیج بررسی شد، همه مجاز. (اصل P1)`);
     if (warnings.length > 0) console.log(`  (${warnings.length} هشدار در وابستگی‌های dev)`);
     return;

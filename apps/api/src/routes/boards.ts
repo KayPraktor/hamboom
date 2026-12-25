@@ -24,6 +24,7 @@ import {
   recordSupportView,
   requireBoardRole,
 } from "../services/boards.ts";
+import { readBoardContent, readTemplate, writeBoardContent } from "../services/board-copy.ts";
 import { assertQuota } from "../services/quota.ts";
 
 export interface BoardRouteDeps {
@@ -35,6 +36,11 @@ export interface BoardRouteDeps {
   /** ObjectStoreِ باکتِ snapshots — بوتِ سریعِ بورد (`GET /boards/:id/snapshot`). */
   snapshots: ObjectStore;
 }
+
+const COPY_SUFFIX = " (کپی)";
+/** `boards.title` حداکثر ۲۰۰ نویسه است؛ پسوند باید داخلِ همان جا شود. */
+const copyTitle = (title: string): string =>
+  [...title].slice(0, 200 - COPY_SUFFIX.length).join("") + COPY_SUFFIX;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -133,7 +139,9 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
   // ── ساختِ بورد (editor+ در تیم) ─────────────────────────────────────
   app.post("/boards", { preHandler: deps.requireAuth }, async (req) => {
     const sub = requireSub(req);
-    const { title, teamId: requestedTeamId } = parseBody(createBoardBody, req.body);
+    const { title, teamId: requestedTeamId, templateId } = parseBody(createBoardBody, req.body);
+    const template =
+      templateId === undefined ? null : await readTemplate(deps.pool, deps.snapshots, templateId);
 
     const board = await withTransaction(deps.pool, async (tx) => {
       // تیم: یا داده‌شده (با بررسیِ عضویت) یا فضای شخصیِ کاربر.
@@ -160,10 +168,11 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
 
       // ★ ساختِ بورد تک‌ردیفی است: `created_by` مالک را در همان INSERT تعیین می‌کند → بوردِ بی‌مالک ناممکن.
       const boardId = randomUUID();
-      if (title !== undefined) {
+      const boardTitle = title ?? template?.title;
+      if (boardTitle !== undefined) {
         await tx.query(
-          "INSERT INTO boards (id, team_id, created_by, title) VALUES ($1, $2, $3, $4)",
-          [boardId, teamId, sub, title],
+          "INSERT INTO boards (id, team_id, created_by, template_id, title) VALUES ($1, $2, $3, $4, $5)",
+          [boardId, teamId, sub, templateId ?? null, boardTitle],
         );
       } else {
         await tx.query("INSERT INTO boards (id, team_id, created_by) VALUES ($1, $2, $3)", [
@@ -171,6 +180,9 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
           teamId,
           sub,
         ]);
+      }
+      if (template !== null) {
+        await writeBoardContent(tx, { boardId, teamId, userId: sub }, template.content);
       }
 
       const { rows } = await tx.query<BoardRow>(BOARD_FULL_SELECT, [sub, boardId]);
@@ -310,7 +322,7 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     });
   });
 
-  // ── تکثیرِ بورد (editor+) — فقط متادیتا؛ محتوای Y.Doc = فاز بعد (کپیِ snapshot از storage) ──
+  // ── تکثیرِ بورد با محتوا (editor+) — کپیِ تمیز، [ADR-076](../../../../ARCHITECTURE_DECISIONS.md#adr-076) ──
   app.post("/boards/:id/duplicate", { preHandler: deps.requireAuth }, async (req) => {
     const sub = requireSub(req);
     const { id } = req.params as { id: string };
@@ -320,19 +332,32 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     // ★★ **تکثیر مسیرِ دومِ ساخت است** و تا امروز نه تراکنش داشت نه گیت — و بدتر، فقط نقشِ
     //    **بورد** را می‌سنجید: کسی که با لینکِ `link_edit` به بورد رسیده (بدونِ اینکه هرگز
     //    عضوِ تیم شود) می‌توانست بی‌نهایت بورد در آن تیم بسازد. حالا ظرفیتِ **تیم** گیتش می‌کند.
+    const src = await deps.pool.query<{
+      team_id: string;
+      folder_id: string | null;
+      title: string;
+      access_mode: BoardAccessMode;
+    }>(
+      "SELECT team_id, folder_id, title, access_mode FROM boards WHERE id = $1 AND deleted_at IS NULL",
+      [id],
+    );
+    if (src.rows.length === 0) throw new HttpError(404, "BOARD_NOT_FOUND", "بورد یافت نشد.");
+    const s = src.rows[0]!;
+    // تیمِ پُر پیش از خواندنِ سند رد می‌شود؛ گیتِ واقعی همان است که پایین، داخلِ تراکنشِ ساخت، تکرار می‌شود.
+    await withTransaction(deps.pool, (tx) => assertQuota(tx, s.team_id, "boards"));
+    const content = await readBoardContent(deps.pool, deps.snapshots, id);
+
     return withTransaction(deps.pool, async (tx) => {
-      const src = await tx.query<{ team_id: string; folder_id: string | null; title: string }>(
-        "SELECT team_id, folder_id, title FROM boards WHERE id = $1 AND deleted_at IS NULL",
-        [id],
-      );
-      if (src.rows.length === 0) throw new HttpError(404, "BOARD_NOT_FOUND", "بورد یافت نشد.");
-      const s = src.rows[0]!;
       await assertQuota(tx, s.team_id, "boards");
       const newId = randomUUID();
+      // ★ کپیِ بوردِ خصوصی خصوصی می‌مانَد، وگرنه محتوایش یک‌باره جلوی کلِ تیم باز می‌شد. لینکِ عمومی کپی نمی‌شود.
+      const accessMode = s.access_mode === "private" ? "private" : "team";
       await tx.query(
-        "INSERT INTO boards (id, team_id, folder_id, title, created_by) VALUES ($1, $2, $3, $4, $5)",
-        [newId, s.team_id, s.folder_id, `${s.title} (کپی)`, sub],
+        `INSERT INTO boards (id, team_id, folder_id, title, created_by, access_mode)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [newId, s.team_id, s.folder_id, copyTitle(s.title), sub, accessMode],
       );
+      await writeBoardContent(tx, { boardId: newId, teamId: s.team_id, userId: sub }, content);
       const { rows } = await tx.query<BoardRow>(BOARD_FULL_SELECT, [sub, newId]);
       return toBoard(rows[0]!, "owner"); // سازنده‌ی کپی مالک است
     });

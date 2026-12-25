@@ -78,6 +78,12 @@ describe("effectiveBoardRole", () => {
       );
     });
 
+    it("link_comment + توکن → commenter", () => {
+      expect(effectiveBoardRole(input({ accessMode: "link_comment", hasValidLink: true }))).toBe(
+        "commenter",
+      );
+    });
+
     it("link_edit + توکن → editor", () => {
       expect(effectiveBoardRole(input({ accessMode: "link_edit", hasValidLink: true }))).toBe(
         "editor",

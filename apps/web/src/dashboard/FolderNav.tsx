@@ -1,7 +1,10 @@
 import type { Team } from "@hamboom/shared-types";
-import { Link } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
+import { api } from "../api/client.ts";
+import { errorMessage } from "../api/error-message.ts";
 import { useSession } from "../auth/session-context.ts";
 import {
   useCreateFolder,
@@ -119,6 +122,7 @@ export function FolderNav({
           {teams.map((team) => (
             <TeamFolders key={team.id} team={team} selection={selection} onSelect={onSelect} />
           ))}
+          <NewTeam />
         </div>
       )}
       {/* ★ M6 فاز ۳ — لینکِ پنل فقط برای staff (`User.isStaff`ِ نشست). فقط راحتیِ UI: گیتِ واقعی
@@ -134,6 +138,67 @@ export function FolderNav({
         </div>
       )}
     </aside>
+  );
+}
+
+/** تیمِ نو، روی پلنِ رایگان. فضای شخصی فقط یک عضو می‌پذیرد، پس این تنها راهِ همکاری پیش از خریدِ پلن است. */
+function NewTeam() {
+  const { establish } = useSession();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const create = useMutation({
+    mutationFn: async (teamName: string) => {
+      const team = await api.teams.create({ name: teamName });
+      await establish(); // فهرستِ فضاها از نشست می‌آید
+      return team;
+    },
+    onSuccess: (team) => navigate({ to: "/team/$teamId", params: { teamId: team.id } }),
+  });
+
+  if (!open) {
+    return (
+      <button type="button" className="nav-item" onClick={() => setOpen(true)}>
+        <span className="nav-item__icon" aria-hidden="true">
+          +
+        </span>
+        <span className="nav-item__label">تیمِ جدید</span>
+      </button>
+    );
+  }
+  return (
+    <>
+      <form
+        className="folder-nav__new"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim() !== "") create.mutate(name.trim());
+        }}
+      >
+        <input
+          className="input input--sm"
+          value={name}
+          maxLength={120}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="نامِ تیم"
+          aria-label="نامِ تیمِ نو"
+          autoFocus
+        />
+        <button
+          type="submit"
+          className="folder-nav__new-ok"
+          aria-label="ساختنِ تیم"
+          disabled={create.isPending || name.trim() === ""}
+        >
+          ✓
+        </button>
+      </form>
+      {create.isError && (
+        <p className="field-error" role="alert">
+          {errorMessage(create.error)}
+        </p>
+      )}
+    </>
   );
 }
 

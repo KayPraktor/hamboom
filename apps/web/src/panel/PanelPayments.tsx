@@ -167,13 +167,14 @@ export function PanelPayments() {
             //   نشان‌دادنشان کنارِ هم گمراه‌کننده است (یافته‌ی بازبینیِ ۶٫۵): فقط آنچه واقعاً سنجیده شد.
             <p className="field-hint" role="status">
               گزارشِ آزمایشی (هیچ تغییری داده نشد): {report.scanned} ردیف بررسی شد ·{" "}
-              {report.skipped} تا هنوز جوان‌اند · {report.orphans} یتیم
+              {report.skipped} تا هنوز جوان‌اند · {report.orphans} یتیم · {report.awaitingStaff}{" "}
+              واریز منتظرِ تایید یا ردِ توست
             </p>
           ) : (
             <p className="field-hint" role="status">
               بررسی‌شده {report.scanned} · فعال‌شده {report.activated} · باطل‌شده {report.expired} ·
               یتیم {report.orphans} · فرزندخوانده {report.adopted} · اشتراکِ بسته‌شده{" "}
-              {report.subscriptionsEnded}
+              {report.subscriptionsEnded} · {report.awaitingStaff} واریز منتظرِ تایید یا ردِ توست
             </p>
           ))}
         {report !== undefined && report.errors.length > 0 && (

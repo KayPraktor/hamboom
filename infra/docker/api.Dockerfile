@@ -63,7 +63,9 @@ COPY --from=deps --chown=node:node /app /app
 #    dev/CI اند و وابستگی‌هایشان در نصبِ `--prod` نیستند:
 #      migrate.ts · billing-reconcile.ts · backup-db.ts · backup-storage.ts ·
 #      backup-all.ts · restore-drill.ts · restore-storage.ts · sweep-orphans.ts · purge-deleted.ts ·
-#      admin-grant-staff.ts (M6 فاز ۳ — تنها نویسنده‌ی is_staff) · purge-audit.ts (M6 فاز ۴)
+#      admin-grant-staff.ts (M6 فاز ۳ — تنها نویسنده‌ی is_staff) · purge-audit.ts (M6 فاز ۴) ·
+#      templates-publish.ts (M7 فاز ۴ — فایل‌های apps/api/templates با COPYِ apps می‌آیند) ·
+#      boards-auto-version.ts · purge-versions.ts (M7 فاز ۵ — تاریخچه‌ی نسخه)
 #      (+ کمکی‌ها: backup-common.ts، backup-run.ts، pg-tools.ts، db-fk-test.ts،
 #         sweep-orphans-core.ts، restore-storage-core.ts، و دو خودآزمونِ
 #         backup-storage.self-test.ts / restore-storage.self-test.ts که images.yml از داخلِ

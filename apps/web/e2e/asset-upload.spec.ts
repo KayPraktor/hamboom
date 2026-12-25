@@ -71,9 +71,8 @@ test("★★ درجِ تصویر روی بومِ باندلِ واقعی — ه�
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
   await page.getByRole("button", { name: "بوردِ جدید" }).click();
-  const boardLink = page.locator('a[href^="/b/"]').first();
-  await expect(boardLink).toBeVisible({ timeout: 30_000 });
-  await page.goto(`${BASE}${(await boardLink.getAttribute("href")) ?? ""}`);
+  await page.getByRole("button", { name: /بوردِ خالی/ }).click();
+  await expect(page).toHaveURL(/\/b\//, { timeout: 30_000 });
   await expect(page.getByRole("toolbar", { name: "ابزارها" })).toBeVisible({ timeout: 30_000 });
 
   // ── ابزارِ تصویر یک انتخابگرِ فایلِ واقعی باز می‌کند ──

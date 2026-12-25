@@ -246,6 +246,56 @@ describe("گروه‌بندیِ ژست", () => {
   });
 });
 
+describe("★★ واگردِ فوری — تکه‌ی آخرِ کشیدن هنوز در صفِ فرستادن است", () => {
+  // زمان‌بند هر ۵۰ms یک بار می‌نویسد. `Ctrl+Z`ی که زودتر از آن برسد باید اول صف را خالی کند، وگرنه همان تکه **بعد از**
+  // واگرد نوشته می‌شود: بومِ کاربر برگشته، ولی سند و بومِ همکار نه (M7 فاز ۶، در مرورگر: ۶ از ۹ بار).
+  const drag = (out: CanvasOutbound, x: number) =>
+    out.emitElementChanges({
+      upserted: [element("stk_1", { x })],
+      deleted: [],
+      origin: "local-user",
+      gestureId: "g_drag",
+    });
+
+  it("کلِ کشیدن برمی‌گردد و برگشته می‌مانَد، در هر دو سند", async () => {
+    vi.useFakeTimers();
+    try {
+      const { a, b, outA } = await twoClients();
+      gesture(outA, "seed", [element("stk_1", { x: 0 })]);
+      drag(outA, 100);
+      vi.advanceTimersByTime(60); // تکه‌ی اول نوشته شد
+      drag(outA, 200); // تکه‌ی آخر هنوز در صف است
+
+      a.undo!.undo();
+      vi.advanceTimersByTime(1000);
+
+      expect([a, b].map((client) => boxOf(client, "stk_1")!.get("x"))).toEqual([0, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ازنوی فوری چیزی را که کاربر کنار گذاشته زیرِ کارِ تازه‌اش پنهان نمی‌کند", async () => {
+    vi.useFakeTimers();
+    try {
+      const { a, b, outA } = await twoClients();
+      gesture(outA, "seed", [element("stk_1", { x: 0 })]);
+      gesture(outA, "g_1", [element("stk_1", { x: 100 })]);
+      a.undo!.undo();
+      drag(outA, 300); // کارِ تازه ⇒ دیگر چیزی برای ازنو نیست
+
+      a.undo!.redo();
+      vi.advanceTimersByTime(1000);
+
+      expect([a, b].map((client) => boxOf(client, "stk_1")!.get("x"))).toEqual([300, 300]);
+      a.undo!.undo(); // همان کارِ تازه برمی‌گردد، نه اینکه ۱۰۰ی کنارگذاشته‌شده زنده شود
+      expect([a, b].map((client) => boxOf(client, "stk_1")!.get("x"))).toEqual([0, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("چرخه‌ی عمر", () => {
   it("قبل از `connect` و بعد از `disconnect` دامنه‌ای وجود ندارد", async () => {
     const adapter = new YjsSyncAdapter();

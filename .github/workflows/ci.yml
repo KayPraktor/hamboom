@@ -44,7 +44,7 @@ concurrency:
 jobs:
   verify:
     name: pnpm verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +59,7 @@ jobs:
 
   services:
     name: سنجه‌های زیرساختِ زنده
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -138,6 +138,21 @@ jobs:
           pnpm billing:refund && pnpm billing:transfer
       - name: قراردادِ sdk
         run: pnpm sdk:contract
+      # ★ M7 فاز ۴ — تکثیر و قالب (ADR-076). دو بار انتشار، چون «دوباره‌اجرا بی‌اثر» چیزی است که هر استقرار به آن تکیه می‌کند.
+      #   پیش از پشتیبان است تا مشقِ بازیابی روی قالب‌های واقعی هم اجرا شود، نه فقط روی snapshotِ بورد.
+      - name: قالب‌ها — خودآزمون و انتشار
+        run: pnpm templates:publish -- --self-test && pnpm templates:publish && pnpm templates:publish
+      - name: ★★ بوردِ نو از یک بورد یا قالب
+        run: pnpm boards:copy
+      # ★ M7 فاز ۵ — تاریخچه‌ی نسخه (ADR-077)، با فشرده‌سازیِ واقعی؛ نسخه‌ی خودکار و نگهداشت را با همان فرمانِ cron صدا می‌زند.
+      - name: ★★ تاریخچه‌ی نسخه
+        run: pnpm boards:versions
+      # ★ M7 فاز ۶ — کامنت و منشن (ADR-078): نقش‌ها، منشنِ بی‌دسترسی، مهمانِ لینک، و نبودنِ متن در لاگ.
+      - name: ★★ کامنت، منشن و لینک
+        run: pnpm boards:comments
+
+      - name: ★★ دعوت به تیم
+        run: pnpm teams:invites
       - name: advisory lock (ADR-060)
         run: pnpm infra:probe-lock
 
@@ -148,9 +163,9 @@ jobs:
 
       # ⚠️ این هفت **skip نمی‌شوند** (CLAUDE.md): هرکدام باگی گرفتند که همه‌ی تست‌های
       #    واحدِ سبز از رویش رد شده بودند. `rt:bench` عمداً نیست — دلیلش در جدولِ بالا.
-      - name: هفت سنجه‌ی realtime
+      - name: هفت سنجه‌ی realtime و ذخیره‌ی دسته‌ای
         run: >
-          pnpm rt:durability && pnpm rt:compaction && pnpm rt:permission &&
+          pnpm rt:durability && pnpm rt:batch && pnpm rt:compaction && pnpm rt:permission &&
           pnpm rt:presence && pnpm rt:cluster && pnpm rt:shutdown && pnpm rt:reconnect
 
       # ★★ M6 فاز ۵ (ADR-066): همان probeِ فاز ۱ با انتظارِ برعکس، روی api+realtime‌ی واقعی —
@@ -172,12 +187,16 @@ jobs:
       #    هرگز به آن نرسید. `ci:seed-asset` یک فیکسچر است (نه سنجه) و بیرون از CI بالا نمی‌آید.
       - name: یک شیءِ واقعی در باکتِ assets (پیش‌نیازِ مشقِ بازیابی)
         run: pnpm ci:seed-asset
+      # همان ترتیبِ cron: نسخه‌ی خودکار پیش از پشتیبان، پس مشقِ بازیابیِ پایین فایلِ نسخه هم دارد.
       - name: ★ پشتیبانِ جفت (dump + آینه‌ی Object Storage) + خودآزمونِ آینه
-        run: pnpm infra:backup-all && pnpm infra:backup-storage -- --self-test
+        run: pnpm boards:auto-version && pnpm infra:backup-all && pnpm infra:backup-storage -- --self-test
       - name: ★★ مشقِ بازیابی (۶ چک) + خودآزمونش
         run: pnpm infra:restore-drill && pnpm infra:restore-drill -- --self-test
       - name: ★★ بازیابیِ Object Storage (۶ چک) + خودآزمونش
         run: pnpm infra:restore-storage && pnpm infra:restore-storage -- --self-test
+      # M7 فاز ۴ — جاروب، آینه و بازیابی فایلِ قالب را می‌شناسند؛ با `--delete`ِ واقعی روی باکت‌های خودش.
+      - name: ★★ کلاسِ بلابِ قالب در جاروب، آینه و بازیابی
+        run: pnpm templates:blobs
 
       - name: لاگِ سرویس‌ها در صورتِ شکست
         if: failure()

@@ -190,6 +190,78 @@ export async function claimTransfer(tx: Executor, input: ClaimInput): Promise<{ 
   return { teamId: row.team_id };
 }
 
+// ── ردِ ادعا ───────────────────────────────────────────────────────────────
+
+export interface RejectInput {
+  paymentId: string;
+  /** شماره‌ای که staff روی صفحه **دید** — نه چیزی که خودمان از ردیف بخوانیم. */
+  claimedRef: string;
+  reason: string;
+}
+
+/**
+ * «این واریز در صورت‌حساب نبود» — ادعا را پاک می‌کند تا ردیف به راهِ عادی‌اش برگردد
+ * ([ADR-075](../../../../ARCHITECTURE_DECISIONS.md#adr-075) §ب).
+ *
+ * ★★ **ردیف را نمی‌بندد.** بستن همچنان فقط کارِ نردبانِ ADR-056 است، پس قاعده‌ی «هیچ ردیفی پیش از یک
+ * پاسخِ درگاه باطل نمی‌شود» این‌جا دور زده نمی‌شود و یک ردِ اشتباهی برگشت‌پذیر می‌مانَد: کاربر تا وقتی
+ * ردیف `pending` است می‌تواند دوباره ادعا کند، و staff می‌تواند بدونِ ادعا هم تایید کند.
+ *
+ * ⚠️ همه‌ی شرط‌ها **بعد از** قفلِ ردیف خوانده می‌شوند. خواندنِ شماره پیش از قفل همان پنجره‌ای را باز
+ * می‌کرد که `claimedRef` برای بستنش آمده: کاربر اصلاح می‌کند، ما شماره‌ی قدیمی را می‌بینیم، تازه پاک می‌شود.
+ */
+export async function rejectClaim(
+  tx: Executor,
+  deps: ApproveDeps,
+  input: RejectInput,
+): Promise<void> {
+  const gateway = createCardTransferGatewayOn(deps.settings, tx);
+  const payment = await lockPaymentForSettle(tx, gateway, { by: "id", id: input.paymentId });
+  if (payment.status !== "pending") {
+    throw new HttpError(409, "INVALID_TRANSITION", "این پرداخت دیگر در انتظارِ واریز نیست.");
+  }
+
+  const { rows } = await tx.query<{
+    transfer_claimed_ref: string | null;
+    transfer_claimed_at: Date | null;
+  }>("SELECT transfer_claimed_ref, transfer_claimed_at FROM payments WHERE id = $1", [
+    input.paymentId,
+  ]);
+  const claim = rows[0]!;
+  if (claim.transfer_claimed_at === null) {
+    throw new HttpError(409, "INVALID_TRANSITION", "روی این پرداخت ادعایی نیست که رد شود.");
+  }
+  if (claim.transfer_claimed_ref !== input.claimedRef) {
+    throw new HttpError(
+      409,
+      "CONFLICT",
+      "کاربر شماره‌ی واریز را عوض کرده است. صفحه را تازه کن و شماره‌ی تازه را در صورت‌حساب بگرد.",
+    );
+  }
+
+  await tx.query(
+    `UPDATE payments
+        SET transfer_claimed_ref = NULL, transfer_claimed_last4 = NULL, transfer_claimed_at = NULL
+      WHERE id = $1`,
+    [input.paymentId],
+  );
+
+  // ★ همان تراکنش (ADR-067). ادعا از ردیف پاک شد، پس این ردیفِ ممیزی **تنها** جایی است که می‌گوید کاربر
+  //   چه گفته بود — لازم‌ترین چیز وقتی بعداً تماس می‌گیرد که «من ریختم».
+  // ⚠️ P7: چهار رقمِ کارت عمداً نمی‌آید (همان قاعده‌ی `payment.approveTransfer`).
+  await recordAudit(tx, {
+    actor: deps.actor,
+    action: "payment.rejectClaim",
+    target: { type: "payment", id: input.paymentId },
+    metadata: {
+      reason: input.reason,
+      claimedRef: input.claimedRef,
+      claimedAt: claim.transfer_claimed_at.toISOString(),
+      amountRial: payment.amount_rial,
+    },
+  });
+}
+
 // ── تاییدِ staff ───────────────────────────────────────────────────────────
 
 export interface ApproveInput {

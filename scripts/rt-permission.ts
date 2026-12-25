@@ -203,11 +203,10 @@ async function main(): Promise<void> {
     ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
     max: 2,
   });
-  // ★ فاز ۷: بوردِ واقعی + دو عضو (editor/viewer) + توکن‌های واقعیِ امضاشده — نه DevBoardAuthorityِ حافظه‌ای.
+  // ★ فاز ۷: بوردِ واقعی + عضوهای واقعی + توکن‌های واقعیِ امضاشده — نه DevBoardAuthorityِ حافظه‌ای.
   //   نقش‌ها از readerِ pgِ مشترک خوانده می‌شوند، پس باید در DB واقعاً بنشینند.
   const board = await seedBoard(pool);
   const editorId = await addMember(pool, board.boardId, "editor");
-  const viewerId = await addMember(pool, board.boardId, "viewer");
   const boardId = board.boardId;
 
   process.stdout.write(`▶ بورد: ${boardId}\n`);
@@ -241,56 +240,65 @@ async function main(): Promise<void> {
   }
   process.stdout.write(`✔ editor نوشت؛ ${baselineRows} ردیف در board_updates\n`);
 
-  // ── ۲) ★★ حمله: viewer همان بایت‌ها را مستقیم می‌فرستد ───────────
-  const viewerDoc = new Y.Doc();
-  const viewer = await connect(boardId, await seedToken(viewerId, boardId, "viewer"), viewerDoc);
-  await settle();
+  // ── ۲) ★★ حمله: کسی که نباید بنویسد همان بایت‌ها را مستقیم می‌فرستد ──
+  // ★ M7 فاز ۶: کامنت‌گذار هم. کامنت در Postgres می‌نشیند (ADR-074)، پس روی سند هیچ حقی بیش از بیننده ندارد.
+  for (const role of ["viewer", "commenter"] as const) {
+    const attackId = `stk_attack_${role}`;
+    const attackerId = await addMember(pool, boardId, role);
+    const viewerDoc = new Y.Doc();
+    const viewer = await connect(boardId, await seedToken(attackerId, boardId, role), viewerDoc);
+    await settle();
+    const rowsBeforeAttack = await rowCount();
 
-  if (viewer.roles[0] !== "viewer") {
-    fail(`سرور نقش را اعلام نکرد (${viewer.roles.join(",") || "هیچ"}). گام قبول نیست.`);
-  }
-  process.stdout.write("✔ سرور در لحظه‌ی اتصال نقش را اعلام کرد: viewer\n");
+    if (viewer.roles[0] !== role) {
+      fail(`سرور نقش را اعلام نکرد (${viewer.roles.join(",") || "هیچ"}). گام قبول نیست.`);
+    }
+    process.stdout.write(`✔ سرور در لحظه‌ی اتصال نقش را اعلام کرد: ${role}\n`);
 
-  // ★ تماشاگر باید بورد را **ببیند** — وگرنه نقشش بی‌معنا است.
-  if (!boardRoots(viewerDoc).elements.has("stk_legit")) {
-    fail("viewer بورد را نگرفت — رد کردنِ خواندن هم به‌اندازه‌ی پذیرفتنِ نوشتن غلط است.");
-  }
-  process.stdout.write("✔ viewer بورد را کامل گرفت (خواندن باز است)\n");
+    // ★ تماشاگر باید بورد را **ببیند** — وگرنه نقشش بی‌معنا است.
+    if (!boardRoots(viewerDoc).elements.has("stk_legit")) {
+      fail(`${role} بورد را نگرفت — رد کردنِ خواندن هم به‌اندازه‌ی پذیرفتنِ نوشتن غلط است.`);
+    }
+    process.stdout.write(`✔ ${role} بورد را کامل گرفت (خواندن باز است)\n`);
 
-  viewer.socket.send(attack("stk_attack"));
-  await settle();
+    viewer.socket.send(attack(attackId));
+    await settle();
 
-  // ── ۳) سه ادعا، هر سه باید برقرار باشند ─────────────────────────
-  if (boardRoots(viewerDoc).elements.has("stk_attack")) {
-    fail("سند از دیدِ خودِ مهاجم عوض شد. گام قبول نیست.");
-  }
-  if (boardRoots(editorDoc).elements.has("stk_attack")) {
-    fail("updateِ مهاجم به همتا پخش شد. گام قبول نیست.");
-  }
-  const afterRows = await rowCount();
-  if (afterRows !== baselineRows) {
-    fail(`updateِ مهاجم پایدار شد (${baselineRows} → ${afterRows} ردیف). گام قبول نیست.`);
-  }
-  if (!viewer.errors.includes("FORBIDDEN")) {
-    fail(`سرور FORBIDDEN نفرستاد (خطاها: ${viewer.errors.join(",") || "هیچ"}). گام قبول نیست.`);
-  }
-  if (viewer.socket.readyState !== WebSocket.OPEN) {
-    fail("اتصالِ viewer بسته شد — تنزلِ نقش حمله نیست (ADR-038). گام قبول نیست.");
-  }
-  process.stdout.write(
-    `✔ رد شد: نه در سند، نه در دیتابیس (${afterRows} ردیف)، نه نزدِ همتا — و اتصال باز مانْد\n`,
-  );
+    // ── ۳) سه ادعا، هر سه باید برقرار باشند ─────────────────────────
+    if (boardRoots(viewerDoc).elements.has(attackId)) {
+      fail("سند از دیدِ خودِ مهاجم عوض شد. گام قبول نیست.");
+    }
+    if (boardRoots(editorDoc).elements.has(attackId)) {
+      fail("updateِ مهاجم به همتا پخش شد. گام قبول نیست.");
+    }
+    const afterRows = await rowCount();
+    if (afterRows !== rowsBeforeAttack) {
+      fail(`updateِ مهاجم پایدار شد (${rowsBeforeAttack} → ${afterRows} ردیف). گام قبول نیست.`);
+    }
+    if (!viewer.errors.includes("FORBIDDEN")) {
+      fail(`سرور FORBIDDEN نفرستاد (خطاها: ${viewer.errors.join(",") || "هیچ"}). گام قبول نیست.`);
+    }
+    if (viewer.socket.readyState !== WebSocket.OPEN) {
+      fail(`اتصالِ ${role} بسته شد — تنزلِ نقش حمله نیست (ADR-038). گام قبول نیست.`);
+    }
+    process.stdout.write(
+      `✔ رد شد: نه در سند، نه در دیتابیس (${afterRows} ردیف)، نه نزدِ همتا — و اتصال باز مانْد\n`,
+    );
 
-  // ── ۴) و editor هنوز کار می‌کند ─────────────────────────────────
-  const rowsBeforeLast = await rowCount();
-  editor.socket.send(attack("stk_after"));
-  await settle();
-  if ((await rowCount()) <= rowsBeforeLast || !boardRoots(viewerDoc).elements.has("stk_after")) {
-    fail("بعد از ردِ مهاجم، editor هم نتوانست بنویسد. گام قبول نیست.");
-  }
-  process.stdout.write("✔ editor بعدش هم نوشت — گیت فقط جلوی بی‌مجوز را گرفت\n");
+    // ── ۴) و editor هنوز کار می‌کند ─────────────────────────────────
+    const rowsBeforeLast = await rowCount();
+    editor.socket.send(attack(`stk_after_${role}`));
+    await settle();
+    if (
+      (await rowCount()) <= rowsBeforeLast ||
+      !boardRoots(viewerDoc).elements.has(`stk_after_${role}`)
+    ) {
+      fail("بعد از ردِ مهاجم، editor هم نتوانست بنویسد. گام قبول نیست.");
+    }
+    process.stdout.write("✔ editor بعدش هم نوشت — گیت فقط جلوی بی‌مجوز را گرفت\n");
 
-  viewer.close();
+    viewer.close();
+  }
   editor.close();
   await pool.end();
   server.kill("SIGKILL");

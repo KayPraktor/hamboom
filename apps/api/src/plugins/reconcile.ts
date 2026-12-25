@@ -97,12 +97,13 @@ export function registerReconcileJob(app: FastifyInstance, deps: ReconcileJobDep
             orphans: report.orphans,
             adopted: report.adopted,
             subscriptionsEnded: report.subscriptionsEnded,
+            awaitingStaff: report.awaitingStaff,
           },
           "آشتی‌دهی چیزی را تغییر داد",
         );
       } else {
         app.log.debug(
-          { scanned: report.scanned, skipped: report.skipped },
+          { scanned: report.scanned, skipped: report.skipped, awaitingStaff: report.awaitingStaff },
           "آشتی‌دهی — بدونِ تغییر",
         );
       }
