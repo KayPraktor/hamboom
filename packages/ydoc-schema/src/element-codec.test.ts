@@ -130,6 +130,41 @@ describe("★ قیدِ ۱ — `undefined` رد می‌شود، نه تبدیل �
   });
 });
 
+describe("★★ فریمِ بی‌نام و خطِ ساده‌ای که پیش از رفعِ باگ ذخیره شده‌اند", () => {
+  /** همان نمونه، با شکلی که موتور می‌سازد و تا رفعِ `fromExcalidraw` همان‌طور در سند می‌نشست. */
+  function stored(type: "frame" | "line"): Y.Map<unknown> {
+    const { element } = ELEMENT_FIXTURES.find((f) => f.element.type === type)!;
+    const doc = createBoardDoc();
+    writeElement(boardRoots(doc).elements, element);
+    const map = elementMap(doc, element.id);
+    if (type === "frame") map.set("name", null);
+    else map.delete("elbowed");
+    return map;
+  }
+
+  it("فریمِ `name: null` خوانده می‌شود، با نامِ خالی", () => {
+    const back = readElement(stored("frame"));
+    expect(hbElement.safeParse(back).error?.issues).toBeUndefined();
+    expect(back).toMatchObject({ type: "frame", name: "" });
+  });
+
+  it("خطِ بی‌`elbowed` خوانده می‌شود، صاف", () => {
+    const back = readElement(stored("line"));
+    expect(hbElement.safeParse(back).error?.issues).toBeUndefined();
+    expect(back).toMatchObject({ type: "line", elbowed: false });
+  });
+
+  it("فقط جای خالی پر می‌شود: مقدارِ اشتباه همچنان رد می‌شود", () => {
+    const frame = stored("frame");
+    frame.set("name", 42);
+    expect(hbElement.safeParse(readElement(frame)).success).toBe(false);
+
+    const line = stored("line");
+    line.set("elbowed", "بله");
+    expect(hbElement.safeParse(readElement(line)).success).toBe(false);
+  });
+});
+
 describe("★ قیدِ ۲ — نوشتنِ عنصرِ بدونِ تغییر = صفر update", () => {
   it("هیچ رویدادِ updateای شلیک نمی‌شود", () => {
     const doc = createBoardDoc();

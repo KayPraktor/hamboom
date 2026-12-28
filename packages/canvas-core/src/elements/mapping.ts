@@ -1,5 +1,7 @@
 import type { HbElement, HbKind, HbTextDirection } from "@hamboom/shared-types";
 
+import { HB_FRAME_DEFAULTS } from "../theme/defaults";
+
 /**
  * نگاشت دوطرفه بین عنصر هم‌بوم و عنصر موتور رندر.
  *
@@ -67,6 +69,18 @@ export function isSticky(element: { type: string; customData?: unknown }): boole
 }
 
 /**
+ * آیا این عنصر برای کاربر یک شکلِ بسته است (مثلث، ستاره، …)، هرچند موتور آن را «خط» می‌داند؟
+ *
+ * خودِ موتور هم از روی همین پُر می‌کند: اول و آخرِ مسیر یک نقطه‌اند. کمتر از چهار نقطه خطی است که روی خودش برگشته.
+ */
+export function isPolygon(element: { type: string; points?: unknown }): boolean {
+  if (element.type !== "line") return false;
+  const points = element.points as readonly (readonly [number, number])[];
+  const [first, last] = [points[0], points.at(-1)];
+  return points.length > 3 && first![0] === last![0] && first![1] === last![1];
+}
+
+/**
  * جهت متن یک عنصر.
  *
  * ★ **`customData.hb` تنها منبع است.** فیلد سطح بالا فقط یک نسخه‌ی راحتی برای
@@ -99,6 +113,11 @@ export function toExcalidraw(element: HbElement): EngineElement {
 
   const engineFields = rest as unknown as EngineElement & { direction?: unknown };
   if (direction !== undefined) delete engineFields.direction;
+  // جفتِ همان کاری که `fromExcalidraw` می‌کند. با رشته‌ی خالی فریم برچسب ندارد، پس کاربر چیزی برای کلیک‌کردن و نام‌گذاشتن
+  // نمی‌بیند؛ با `null` هم موتور «Frame» می‌نویسد.
+  if (engineFields.type === "frame" && engineFields.name === "") {
+    engineFields.name = HB_FRAME_DEFAULTS.name;
+  }
 
   return {
     ...engineFields,
@@ -148,6 +167,12 @@ export function fromExcalidraw(element: EngineElement): HbElement {
   if (element.type === "text") {
     result.direction = direction ?? "auto";
   }
+
+  // ★★ دو فیلدی که قرارداد لازم دارد و ابزارِ خودِ موتور خالی می‌گذارد: فریمِ تازه `name: null` دارد و خط (برخلافِ
+  //   پیکان) اصلاً `elbowed` ندارد. سرور عنصرِ ناهم‌خوان را هنگامِ بازکردنِ بورد کنار می‌گذارد، پس بدونِ این‌ها فریمِ
+  //   بی‌نام و خطِ ساده روی بوم درست دیده می‌شدند و بعد از خالی‌شدنِ بورد بی‌صدا ناپدید.
+  if (element.type === "frame") result.name ??= "";
+  if (element.type === "line" || element.type === "arrow") result.elbowed ??= false;
 
   return result as unknown as HbElement;
 }

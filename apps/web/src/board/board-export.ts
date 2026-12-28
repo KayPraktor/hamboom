@@ -19,6 +19,8 @@ export interface ExportRequest {
 }
 
 const MAX_NAME_LENGTH = 100;
+/** تصویرِ کارتِ صفحه‌ی اول: دو برابرِ جایی که روی کارت می‌گیرد، تا روی نمایشگرِ پُرتراکم هم تیز باشد. */
+const PREVIEW_PIXELS = 480 * 300;
 
 /** نامِ فایل از عنوانِ بورد. نیم‌فاصله می‌مانَد، چون بخشی از خودِ واژه‌ی فارسی است. */
 export function exportFileName(title: string, format: ExportFormat): string {
@@ -60,6 +62,25 @@ function saveFile(blob: Blob, name: string): void {
   link.click();
   // دانلود بعد از برگشتنِ click شروع می‌شود؛ آزادکردنِ فوریِ نشانی در بعضی مرورگرها فایل را نصفه می‌گذارد.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+/** تصویرِ کوچکِ کلِ بورد به شکلِ نشانیِ `data:`. بوردِ بی‌عنصر خطا می‌دهد. */
+export async function renderBoardPreview(
+  scene: Pick<ExportBoardOptions, "elements" | "files">,
+): Promise<string> {
+  const { exportBoard } = await import("@hamboom/canvas-core/export");
+  const { blob } = await exportBoard({
+    ...scene,
+    format: "png",
+    scale: 2,
+    maxPixels: PREVIEW_PIXELS,
+  });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error!);
+    reader.readAsDataURL(blob);
+  });
 }
 
 /** بورد را می‌سازد و دانلود می‌کند؛ خروجی‌اش هشداری است که باید به کاربر نشان داده شود. */

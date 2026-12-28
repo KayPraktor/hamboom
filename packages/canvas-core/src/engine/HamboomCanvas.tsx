@@ -1,9 +1,18 @@
-import { Excalidraw } from "@excalidraw/excalidraw";
+import { Excalidraw, mutateElement } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { useEffect, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from "react";
 
+import { getKind, isPolygon } from "../elements/mapping";
 import { defaultTextAlignFor, type TextDirection } from "../text/bidi";
-import { HB_FONT_NAME } from "../theme/tokens";
+import { HB_FRAME_DEFAULTS } from "../theme/defaults";
+import { HB_FONT_NAME, HB_LOOK } from "../theme/tokens";
 import { assertAssetPathConfigured } from "./asset-path";
 import { installCanvasTextDirection } from "./canvas-direction";
 import { guardDocumentDirection } from "./document-direction-guard";
@@ -41,8 +50,59 @@ export interface HamboomCanvasProps {
    * chromeِ نیتیوِ موتور (نوار ابزار/منو/فوتر) را پنهان کن — برای وقتی مصرف‌کننده
    * رابطِ خودش را می‌گذارد (نوار ابزارِ عمودیِ M3 گام ۹٫۱). **opt-in، پیش‌فرض `false`**
    * تا دمو و تست‌های M1 دست‌نخورده بمانند. جزئیات در [`canvas-chrome.css`](./canvas-chrome.css).
+   * میانبرِ «پاک‌کردنِ کلِ بورد»ِ موتور را هم می‌بندد (`stopEngineShortcut`).
    */
   hideNativeUI?: boolean;
+  /**
+   * موتور پس‌زمینه نمی‌کشد، تا صفحه‌ی مصرف‌کننده زیرش پس‌زمینه‌ی خودش را داشته باشد (شبکه‌ی بورد). پیش‌فرض: سفید. خروجیِ تصویر
+   * در هر دو حالت زمینه‌ی سفیدِ خودش را دارد.
+   */
+  transparent?: boolean;
+}
+
+/**
+ * میانبرهایی که با رابطِ خودمان نباید به موتور برسند. `preventDefault` عمداً **نیست**: داخلِ ویرایشگرِ متن `Ctrl+Backspace` یک کلمه
+ * را پاک می‌کند و آن کارِ مرورگر است.
+ *
+ * - `Ctrl+Delete` و `Ctrl+Backspace`: موتور پنجره‌ی انگلیسیِ «Clear canvas» را باز می‌کند، با دکمه‌ی تاییدِ از پیش انتخاب‌شده؛ یعنی
+ *   یک `Enter` کلِ بورد را پاک می‌کرد. ⚠️ `UIOptions.canvasActions.clearCanvas` فقط دکمه‌ی منو را برمی‌دارد، نه این کلید را.
+ * - `Ctrl+'`: شبکه‌ی موتور را روشن می‌کند، که هر چیزی را هنگامِ کشیدن روی خانه‌هایش می‌پراند، و هم‌ترازی را هم خاموش می‌کند؛ رابطِ
+ *   ما هم کلیدی برای خاموش‌کردنش ندارد. ⚠️ propِ `gridModeEnabled` جلوی این میانبر را نمی‌گیرد.
+ */
+function stopEngineShortcut(event: KeyboardEvent): void {
+  if (!event.ctrlKey && !event.metaKey) return;
+  if (event.key === "Delete" || event.key === "Backspace" || event.code === "Quote") {
+    event.stopPropagation();
+  }
+}
+
+/**
+ * `Escape` داخلِ کادرِ نامِ فریم. موتور کادر را می‌بندد، ولی همان کلید به کارِ کلیِ Escapeش هم می‌رسد و آن کلِ وضعیتِ کهنه را
+ * برمی‌گردانَد، با «نامِ این فریم دارد عوض می‌شود»؛ از آن‌جا تا رفرش هیچ‌چیز با کشیدن جابه‌جا نمی‌شد.
+ *
+ * پس کلید به موتور نمی‌رسد و فوکوس به بوم برمی‌گردد: خودِ موتور با رفتنِ فوکوس نام را ثبت و کادر را می‌بندد.
+ */
+function endFrameRename(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement;
+  if (event.key !== "Escape" || !target.closest("[id*='-frame-name-']")) return;
+  event.stopPropagation();
+  target.closest<HTMLElement>(".excalidraw-container")?.focus();
+}
+
+type EngineChange = NonNullable<ComponentProps<typeof Excalidraw>["onChange"]>;
+
+/**
+ * فریمِ تازه بی‌نام است و موتور بالایش «Frame» می‌نویسد؛ نامِ فارسی در خودِ عنصر می‌نشیند تا همکار و خروجی هم همان را ببینند.
+ *
+ * ⚠️ در همان عنصر نوشته می‌شود، نه در یک نسخه‌ی تازه: موتور وسطِ کشیدنِ فریم به همان شیء اشاره دارد و با عوض‌شدنش کشیدن قطع
+ * می‌شد. نامِ خالی هم دست نمی‌خورد، چون یعنی کاربر همین حالا دارد نام را می‌نویسد.
+ */
+function nameFrames(elements: Parameters<EngineChange>[0]): void {
+  for (const element of elements) {
+    if (getKind(element) !== "frame") continue;
+    const frame = element as Extract<typeof element, { type: "frame" }>;
+    if (frame.name === null) mutateElement(frame, { name: HB_FRAME_DEFAULTS.name });
+  }
 }
 
 /**
@@ -68,12 +128,38 @@ export function HamboomCanvas({
   defaultDirection = "rtl",
   onPointerUpdate,
   hideNativeUI = false,
+  transparent = false,
 }: HamboomCanvasProps) {
   // اگر مسیر دارایی‌ها ست نشده باشد باید همین اول بشکند، نه اینکه بی‌صدا
   // از اینترنت فونت بگیرد. throw داخل بدنه‌ی رندر تا error boundary بگیردش.
   assertAssetPathConfigured();
 
   const [fontsReady, setFontsReady] = useState(false);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  // ⚠️ هر دو باید بینِ رندرها همان تابع بمانند: موتور با propِ تازه دوباره رندر می‌شود و `onChange` می‌دهد، و صفحه‌ای که با همان
+  // `onChange` رندر شود در حلقه‌ی بی‌پایان می‌افتد.
+  const keepApi = useCallback(
+    (api: ExcalidrawImperativeAPI) => {
+      apiRef.current = api;
+      onReady?.(api);
+    },
+    [onReady],
+  );
+  /**
+   * موتور برای هر خطِ انتخاب‌شده دستگیره‌ی نقطه‌به‌نقطه می‌گذارد. چندضلعی هم برایش خط است، ولی برای کاربر یک شکل: با کشیدنِ یکی از
+   * آن‌ها گوشه‌اش باز می‌شد. از propِ خودِ موتور می‌آید نه از `api.onChange`، تا زیرِ StrictMode اشتراکِ مرده نماند (ADR-032) و
+   * پیش از شنونده‌ی همگام‌سازی اجرا شود.
+   */
+  const correctScene = useCallback<EngineChange>((elements, state) => {
+    nameFrames(elements);
+    const editor = state.editingLinearElement ?? state.selectedLinearElement;
+    const line = editor && elements.find(({ id }) => id === editor.elementId);
+    if (!line || !isPolygon(line)) return;
+    apiRef.current?.updateScene({
+      appState: { editingLinearElement: null, selectedLinearElement: null },
+      captureUpdate: "NEVER",
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,12 +204,19 @@ export function HamboomCanvas({
     ? (payload) => onPointerUpdate({ x: payload.pointer.x, y: payload.pointer.y })
     : undefined;
 
-  // wrapperِ نازک فقط برای قلابِ CSSِ `hideNativeUI` است — `display: contents` دارد
+  // wrapperِ نازک فقط قلابِ CSSِ `hideNativeUI` و گرفتنِ چند کلید پیش از موتور است — `display: contents` دارد
   // (canvas-chrome.css) پس هیچ باکسی نمی‌سازد و چیدمانِ بوم عوض نمی‌شود.
   return (
-    <div className={`hb-canvas${hideNativeUI ? " hb-canvas--chromeless" : ""}`}>
+    <div
+      className={`hb-canvas${hideNativeUI ? " hb-canvas--chromeless" : ""}`}
+      onKeyDownCapture={(event) => {
+        endFrameRename(event);
+        if (hideNativeUI) stopEngineShortcut(event);
+      }}
+    >
       <Excalidraw
-        excalidrawAPI={onReady}
+        excalidrawAPI={keepApi}
+        onChange={correctScene}
         viewModeEnabled={viewModeEnabled}
         langCode={langCode}
         detectScroll={false}
@@ -134,10 +227,13 @@ export function HamboomCanvas({
             // پیش‌فرض موتور `"left"` است — یعنی متن فارسی چپ‌چین. مقدار منطقی از
             // `defaultTextAlignFor` می‌آید تا با بقیه‌ی لایه‌ها یک منبع داشته باشد.
             currentItemTextAlign: defaultTextAlignFor(defaultDirection),
+            // پیش‌فرضِ موتور خطِ لرزانِ دست‌نویس است؛ شکلی که کاربر می‌کشد هم مثلِ قالب‌ها و استیکی صاف باشد.
+            currentItemRoughness: HB_LOOK.roughness,
             // گام ۵٫۱ — snap به عناصر + خطوطِ راهنمای هم‌ترازی هنگام درگ، به‌صورت
             // پیش‌فرض روشن (سبکِ میرو). snap به شبکه با `gridModeEnabled` جداست و
             // در دمو با یک toggle آزمودنی است.
             objectsSnapModeEnabled: true,
+            ...(transparent ? { viewBackgroundColor: "transparent" } : {}),
           },
         }}
       />

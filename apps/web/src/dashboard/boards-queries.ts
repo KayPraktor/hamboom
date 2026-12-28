@@ -2,6 +2,7 @@ import type { BoardSummary, CreateBoardBody, Template } from "@hamboom/shared-ty
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
+import { boardPreviewKey, readBoardPreview } from "../board/board-previews.ts";
 
 /** فیلترهای فهرستِ بورد — همان‌هایی که `GET /boards` می‌پذیرد. */
 export interface BoardsFilter {
@@ -19,6 +20,18 @@ export function useBoards(filter: BoardsFilter) {
     queryKey: boardsKey(filter),
     queryFn: () => api.boards.list(filter),
     select: (data): BoardSummary[] => data.boards,
+    // ★ ترتیبِ فهرست با هر کاری روی هر بورد عوض می‌شود، و کسی که از بورد برمی‌گردد همان لحظه انتظارش را دارد: کشِ
+    //   نیم‌دقیقه‌ایِ اپ فقط تا رسیدنِ پاسخِ تازه نشان داده می‌شود.
+    staleTime: 0,
+  });
+}
+
+/** تصویرِ کوچکِ بورد از انبارِ همین دستگاه؛ صفحه‌ی بورد هر بار که تازه‌اش می‌کند همین کش را هم باطل می‌کند. */
+export function useBoardPreview(userId: string | undefined, boardId: string) {
+  return useQuery({
+    queryKey: boardPreviewKey(userId ?? "", boardId),
+    queryFn: () => (userId ? readBoardPreview(userId, boardId) : null),
+    networkMode: "always",
   });
 }
 

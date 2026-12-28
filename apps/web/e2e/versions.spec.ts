@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { readFixtures } from "./fixtures.ts";
-import { loginAs } from "./panel-ui.ts";
+import { loginAs, pickMoreTool } from "./panel-ui.ts";
 
 /**
  * تاریخچه‌ی نسخه با کلیکِ واقعی، روی باندل و با دو تبِ باز (M7 فاز ۵).
@@ -85,7 +85,7 @@ test("نسخه‌ی نام‌دار، پیش‌نمایش، و بازگردان�
   }, PINK);
   const chooser = page.waitForEvent("filechooser");
   const committed = page.waitForResponse((r) => r.url().endsWith("/commit") && r.ok());
-  await page.getByRole("button", { name: "تصویر", exact: true }).click();
+  await pickMoreTool(page, "تصویر");
   await (
     await chooser
   ).setFiles({ name: "pink.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") });

@@ -73,7 +73,14 @@ export function writeElement(elements: Y.Map<Y.Map<unknown>>, element: HbElement
  *
  * اعتبارسنجی نمی‌کند (مسیرِ داغِ هر تغییرِ remote است). اعتبارسنجی جای خودش را
  * دارد: مرزِ بارگذاری از دیتابیس در گام ۴٫۲.
+ *
+ * ★ فقط دو جای خالیِ **شناخته‌شده** را پر می‌کند. تا پیش از رفعِ `fromExcalidraw`، فریمِ بی‌نام با `name: null` و خط
+ * بدونِ `elbowed` در سند می‌نشست و مرزِ بارگذاری هر دو را کنار می‌گذاشت. این سندها هستند و باید باز شوند. مقدارِ
+ * **اشتباه** (نوعِ دیگر) دست نمی‌خورد و همچنان همان‌جا رد می‌شود.
  */
 export function readElement(map: Y.Map<unknown>): HbElement {
-  return map.toJSON() as HbElement;
+  const element = map.toJSON();
+  if (element.type === "frame") element.name ??= "";
+  else if (element.type === "line" || element.type === "arrow") element.elbowed ??= false;
+  return element as HbElement;
 }

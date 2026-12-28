@@ -72,3 +72,21 @@ export function jalaliParts(date: Date): { year: number; month: number; day: num
 export function jalaliYear(date: Date): number {
   return jalaliParts(date).year;
 }
+
+const timeFmt = new Intl.DateTimeFormat(LOCALE, {
+  timeZone: TEHRAN,
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const DAY_MS = 86_400_000;
+
+/** «امروز ۱۴:۳۰»، «دیروز ۱۴:۳۰»، و قدیمی‌تر «۱۴۰۵/۱۰/۰۵». مرزِ روز نیمه‌شبِ تهران است. */
+export function formatJalaliRecent(date: Date, now: Date = new Date()): string {
+  const day = formatJalaliShort(date);
+  if (day === formatJalaliShort(now)) return `امروز ${timeFmt.format(date)}`;
+  if (day === formatJalaliShort(new Date(now.getTime() - DAY_MS))) {
+    return `دیروز ${timeFmt.format(date)}`;
+  }
+  return day;
+}

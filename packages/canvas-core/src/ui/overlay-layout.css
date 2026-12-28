@@ -15,7 +15,8 @@
  *   top-center     → StatusBar         (نوار وضعیت)
  *   top-end        → PeerAvatars       (آواتارِ همتاها — بالا-چپ در RTL)
  *   bottom-start   → ZoomControl       (پایین-راست در RTL)
- *   bottom-center  → Toolbar           (نوار ابزار)
+ *   bottom-center  → Toolbar           (نوار ابزار، افقی)
+ *   center-start   → Toolbar           (نوار ابزارِ بورد، عمودی — لبه‌ی راست در RTL)
  *   bottom-end     → [رزرو] mini-map   (گام موکول‌شده)
  *
  * منطقی است (`inset-inline`/`inset-block`) پس در RTL خودش آینه می‌شود — این‌ها

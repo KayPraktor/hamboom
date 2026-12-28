@@ -1,7 +1,9 @@
 import { t } from "@hamboom/i18n";
+import type { ReactNode } from "react";
 
 import { toolIcon } from "./toolbar-icons";
 import { HB_TOOLS, type ToolId } from "./toolbar-tools";
+import { VerticalToolbar, type ToolbarHistory } from "./VerticalToolbar";
 import "./overlay-layout.css";
 import "./toolbar.css";
 
@@ -11,12 +13,9 @@ import "./toolbar.css";
  * دو چیدمان دارد (`orientation`، پیش‌فرض `"horizontal"`):
  *
  * - **افقی** (پیش‌فرض، سازگار با گذشته): **پایین، وسط، شناور** — جهت‌خنثی، پس
- *   دعوای چپ/راستِ RTL را ندارد. مرکز با `margin-inline: auto` (نه `left`) تا با
+ *   دعوای چپ/راستِ RTL را ندارد. هر دوازده ابزار یک دکمه دارند. مرکز با `margin-inline: auto` (نه `left`) تا با
  *   گیتِ Stylelintِ ADR-016 نسازد.
- * - **عمودی** (M3 گام ۹٫۱، تاییدِ مالک ۱۴۰۵/۰۶/۱۲): لبه‌ی **inline-start** (در
- *   RTL سمتِ راست)، وسطِ عمودی — نوارِ فشرده‌ی شبیه‌میرو. جای‌گذاری باز هم منطقی
- *   است (`inset-inline-start` + محورِ بلوک)، پس دعوای چپ/راست را با logical
- *   properties حل می‌کند، نه با آینه‌کردن.
+ * - **عمودی** (نوارِ خودِ محصول): [`VerticalToolbar`](./VerticalToolbar.tsx)، هشت دکمه‌ی گروه‌بندی‌شده روی لبه‌ی **inline-start**.
  *
  * ── ارائه‌ای است، نه رفتاری ────────────────────────────────────────────
  *
@@ -34,22 +33,26 @@ export interface ToolbarProps {
    * افزایشی و سازگار با گذشته: مصرف‌کننده‌های موجود بدونِ تغییر افقی می‌مانند.
    */
   orientation?: "horizontal" | "vertical";
+  /** انتخابگرِ ابزارِ روشن (رنگِ استیکی، نوعِ شکل، …) که کنارِ دکمه‌ی خودش می‌نشیند. فقط در عمودی. */
+  flyout?: ReactNode;
+  /** بدونش واگرد و ازنو نشان داده نمی‌شوند. فقط در عمودی. */
+  history?: ToolbarHistory;
 }
 
-export function Toolbar({ activeTool, onSelectTool, orientation = "horizontal" }: ToolbarProps) {
-  const vertical = orientation === "vertical";
-  // جای‌گذاری از همان منبعِ واحدِ overlay-layout می‌آید (ADR-027) — نه offsetِ دستی.
-  const placement = vertical ? "hb-overlay--center-start" : "hb-overlay--bottom-center";
+export function Toolbar({ orientation = "horizontal", flyout, history, ...tools }: ToolbarProps) {
+  if (orientation === "vertical") {
+    return <VerticalToolbar {...tools} flyout={flyout} history={history} />;
+  }
   return (
     <div
-      className={`hb-toolbar${vertical ? " hb-toolbar--vertical" : ""} hb-overlay ${placement}`}
+      className="hb-toolbar hb-overlay hb-overlay--bottom-center"
       role="toolbar"
       aria-label="ابزارها"
-      aria-orientation={vertical ? "vertical" : "horizontal"}
+      aria-orientation="horizontal"
     >
       {HB_TOOLS.map((tool) => {
         const label = t(tool.labelKey);
-        const active = activeTool === tool.id;
+        const active = tools.activeTool === tool.id;
         const shortcut = tool.shortcut.toUpperCase();
         return (
           <button
@@ -60,7 +63,7 @@ export function Toolbar({ activeTool, onSelectTool, orientation = "horizontal" }
             aria-label={label}
             aria-pressed={active}
             aria-keyshortcuts={shortcut}
-            onClick={() => onSelectTool(tool.id)}
+            onClick={() => tools.onSelectTool(tool.id)}
           >
             {toolIcon(tool.id)}
           </button>

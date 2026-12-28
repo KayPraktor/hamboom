@@ -143,6 +143,10 @@ body {
   margin-block-start: 16px;
 }
 
+.offline-notice .btn {
+  margin-block-start: 16px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -224,6 +228,11 @@ body {
   align-items: start;
   max-inline-size: 1180px;
   margin-inline: auto;
+}
+
+/* صفحه‌ی اول فهرستِ کارت است و از صفحه‌ی پهن سود می‌بَرد؛ پنلِ ادمین (همین چیدمان) متن و جدول است و نه. */
+.dashboard-layout--wide {
+  max-inline-size: 1760px;
 }
 
 @media (max-width: 720px) {
@@ -312,6 +321,27 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* دکمه‌ی «فضاها و فولدرها» فقط در صفحه‌ی باریک هست (پایین). */
+.folder-nav__toggle {
+  display: none;
+}
+
+.folder-nav__chevron {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-start: auto;
+  margin-block-start: -4px;
+  border: solid var(--hb-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.folder-nav__toggle[aria-expanded="true"] .folder-nav__chevron {
+  margin-block-start: 4px;
+  transform: rotate(225deg);
 }
 
 .folder-nav__team {
@@ -487,35 +517,92 @@ body {
 }
 
 .board-card {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 14px;
+  position: relative;
   border: 1px solid var(--hb-border);
   border-radius: var(--hb-radius);
   background: var(--hb-surface);
 }
 
-.board-card__thumb {
+.board-card:hover,
+.board-card:focus-within {
+  border-color: var(--hb-accent);
+}
+
+/* در تمِ تیره هم سفید: خودِ بوم سفید است. نقطه‌چین همان شبکه‌ی بوم است و زیرِ تصویر دیده نمی‌شود. */
+.board-card__preview {
+  position: relative;
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: center;
-  inline-size: 44px;
-  block-size: 44px;
-  font-size: 20px;
+  inline-size: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: #fff radial-gradient(circle, #dfe2e8 1px, transparent 1.5px) 0 0 / 14px 14px;
+  border-start-start-radius: calc(var(--hb-radius) - 1px);
+  border-start-end-radius: calc(var(--hb-radius) - 1px);
+}
+
+/* بیرون از جریان: بلندیِ کارت را چیدمان تعیین می‌کند، نه شکلِ بورد. */
+.board-card__preview img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 6px;
+  background: #fff;
+  object-fit: contain;
+}
+
+/* یادداشتِ چسبانِ همان بوم، به رنگِ خودِ بورد. رنگ‌ها از پالتِ استیکی‌اند (`canvas-core/theme/palette`). */
+.board-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 64px;
+  block-size: 64px;
+  font-size: 26px;
   font-weight: 700;
-  color: var(--hb-accent-fg);
-  background: var(--hb-accent);
-  border-radius: 8px;
+  color: #1a1a1a;
+  border-radius: 3px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+}
+
+.board-note--0 {
+  background: #fff9b1;
+}
+
+.board-note--1 {
+  background: #c9f2c7;
+}
+
+.board-note--2 {
+  background: #b3e5fc;
+}
+
+.board-note--3 {
+  background: #d0c6f5;
+}
+
+.board-note--4 {
+  background: #f5c0df;
+}
+
+.board-note--5 {
+  background: #ffcc96;
 }
 
 .board-card__body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-inline-size: 0;
+  padding: 10px 12px;
+}
+
+/* ستاره و «⋯» هم‌ردیفِ زمان‌اند، نه نام، تا نامِ بلند کلِ پهنای کارت را داشته باشد. */
+.board-card__open .board-card__meta {
+  padding-inline-end: 60px;
 }
 
 .board-card__title {
@@ -530,13 +617,36 @@ body {
   color: var(--hb-muted);
 }
 
-.star {
+/* روی گوشه‌ی پایینِ کارت، بیرون از پیوند: دکمه داخلِ پیوند نمی‌نشیند. */
+.board-card__actions {
+  position: absolute;
+  inset-block-end: 4px;
+  inset-inline-end: 6px;
+  display: flex;
+  align-items: center;
+}
+
+.star,
+.board-card__menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  font: inherit;
   font-size: 20px;
   line-height: 1;
   color: var(--hb-muted);
   cursor: pointer;
   background: none;
   border: none;
+  border-radius: 8px;
+}
+
+.star:hover,
+.board-card__menu-btn:hover {
+  background: var(--hb-bg);
 }
 
 .star--on {
@@ -676,38 +786,18 @@ body {
   text-overflow: ellipsis;
 }
 
-/* ── کارتِ بورد: بخشِ بازکردن یک لینک است ─────────────────── */
+/* ── کارتِ بورد: کلِ کارت یک لینک است ─────────────────────── */
 .board-card__open {
-  display: flex;
-  flex: 1;
-  gap: 12px;
-  align-items: center;
-  min-inline-size: 0;
+  display: block;
   color: inherit;
   text-decoration: none;
+  border-radius: inherit;
 }
 
 /* ── منوی کارت (انتقال به فولدر / سطل) ─────────────────────── */
 .board-card__menu-wrap {
   position: relative;
   flex: none;
-}
-
-.board-card__menu-btn {
-  font: inherit;
-  font-size: 18px;
-  line-height: 1;
-  padding-inline: 6px;
-  padding-block: 2px;
-  color: var(--hb-muted);
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.board-card__menu-btn:hover {
-  background: var(--hb-bg);
 }
 
 .menu-backdrop {
@@ -838,6 +928,7 @@ body {
   gap: 8px;
   align-items: center;
   font-size: 13px;
+  white-space: nowrap;
   color: var(--hb-muted);
 }
 
@@ -918,14 +1009,186 @@ body {
   color: var(--hb-muted);
 }
 
-/* ── کارتِ سطلِ بازیافت ─────────────────────────────────────── */
-.board-card--trashed {
-  opacity: 0.85;
+/* ── نوارِ شروع در صفحه‌ی اول ─────────────────────────────────── */
+.quick-start {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--hb-surface);
+  border-radius: var(--hb-radius);
 }
 
-.board-card__thumb--muted {
-  color: var(--hb-muted);
-  background: var(--hb-border);
+.quick-start__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+}
+
+.quick-start__head h2 {
+  margin-block: 0;
+  font-size: 15px;
+}
+
+.quick-start__all {
+  margin-inline-start: auto;
+}
+
+/* یک ردیفِ لغزان. بلندی از اول گرفته می‌شود تا با رسیدنِ قالب‌ها فهرستِ بوردها نپرد. */
+.quick-start__row {
+  display: grid;
+  grid-auto-columns: 148px;
+  grid-auto-flow: column;
+  gap: 10px;
+  min-block-size: 132px;
+  padding: 0;
+  padding-block-end: 6px;
+  margin: 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.quick-start__row .template-card {
+  padding: 6px;
+  background: var(--hb-bg);
+}
+
+.quick-start__row .template-card:focus-visible {
+  outline-offset: -2px; /* ردیفِ لغزان هر چه بیرون بزند می‌بُرد */
+}
+
+.quick-start__row .template-card__title {
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ── کارتِ سطلِ بازیافت ─────────────────────────────────────── */
+.board-card--trashed .board-card__preview {
+  opacity: 0.6;
+}
+
+.board-card__restore {
+  margin-inline: 12px;
+  margin-block-end: 12px;
+}
+
+/* ── صفحه‌ی اول در صفحه‌ی باریک: بوردها باید زود دیده شوند ─────── */
+@media (max-width: 720px) {
+  .folder-nav--boards {
+    gap: 8px;
+  }
+
+  .folder-nav--boards > .folder-nav__group {
+    flex-direction: row;
+  }
+
+  .folder-nav--boards > .folder-nav__group > .nav-item {
+    gap: 6px;
+    justify-content: center;
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+
+  .folder-nav__toggle {
+    display: flex;
+  }
+
+  .folder-nav__section--spaces:not(.folder-nav__section--open),
+  .folder-nav__section--spaces > .folder-nav__section-label {
+    display: none;
+  }
+}
+
+/* گوشی: کارتِ پهن فقط یک بورد و نیم در صفحه جا می‌داد، پس این‌جا فهرست است با تصویرِ کوچک. */
+@media (max-width: 520px) {
+  .board-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .board-card__open,
+  .board-card--trashed {
+    display: flex;
+    align-items: center;
+  }
+
+  .board-card__preview {
+    flex: none;
+    align-self: stretch;
+    inline-size: 104px;
+    block-size: auto;
+    min-block-size: 65px;
+    aspect-ratio: auto;
+    border-start-end-radius: 0;
+    border-end-start-radius: calc(var(--hb-radius) - 1px);
+  }
+
+  .board-note {
+    inline-size: 38px;
+    block-size: 38px;
+    font-size: 17px;
+  }
+
+  .board-card__open .board-card__body {
+    padding-inline-end: 88px;
+  }
+
+  .board-card__open .board-card__meta {
+    padding-inline-end: 0;
+  }
+
+  .board-card__actions {
+    inset-block: 0;
+  }
+
+  .star,
+  .board-card__menu-btn {
+    inline-size: 40px;
+    block-size: 44px;
+  }
+
+  .quick-start {
+    padding: 10px;
+  }
+
+  .quick-start__head {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .quick-start__head h2,
+  .quick-start__all {
+    flex: none;
+  }
+
+  /* کنارِ عنوان جا نمی‌شود و نامِ خودِ فضا گویاست؛ برای صفحه‌خوان می‌مانَد. */
+  .quick-start .new-board__team-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .quick-start__row {
+    grid-auto-columns: 120px;
+    min-block-size: 114px;
+  }
+
+  .board-card__restore {
+    margin-block-end: 0;
+  }
+}
+
+/* انگشت «رفتنِ نشانگر» ندارد؛ دکمه‌هایی که فقط با آن پیدا می‌شدند آن‌جا همیشه دیده می‌شوند. */
+@media (hover: none) {
+  .folder-nav__folder-actions {
+    opacity: 1;
+  }
 }
 
 /* ── پوسته‌ی بورد ──────────────────────────────────────────── */
@@ -945,6 +1208,16 @@ body {
   block-size: 100%;
   inline-size: 100%;
   overflow: hidden;
+}
+
+/* زیرِ بومِ موتور، چون پیش از آن در صفحه آمده. (`.board-grid` فهرستِ بوردهای داشبورد است.) */
+.canvas-grid {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  background: #fff;
+  pointer-events: none;
 }
 
 /* خوشه‌ی کنترلِ شناورِ بالا-شروع: بازگشت + عنوان(کلیک=تغییرِ نام) + وضعیت + منوی ⋯. */
@@ -1069,6 +1342,18 @@ body {
   max-block-size: calc(100dvh - 80px);
 }
 
+/* صفحه‌ی باریک: دکمه‌ی ⋯ نزدیکِ لبه‌ی چپ است و منو (و سه پنلِ هم‌قابش) از صفحه بیرون می‌زد. پس به‌جای دکمه زیرِ خودِ نوار باز می‌شود، از
+   سمتِ راستِ صفحه. ۹۰۰ اندازه‌گیری شده: بلندترین نامِ بورد و پهن‌ترین پنل (۳۶۰) تا حدودِ ۸۱۰ جا نمی‌شدند. */
+@media (max-width: 900px) {
+  .board-chrome__menu-wrap {
+    position: static;
+  }
+
+  .board-menu {
+    max-inline-size: calc(100vw - 2 * var(--hb-overlay-gap, 16px));
+  }
+}
+
 .board-menu__item {
   display: flex;
   gap: 8px;
@@ -1126,7 +1411,9 @@ body {
 }
 
 /* ── اشتراک‌گذاری (M7 فاز ۶) ── */
-.share-panel {
+/* هم‌قابِ منوی ⋯ است، ولی دکمه‌اش گوشه‌ی دیگرِ صفحه است؛ پس از همان گوشه رو به داخل باز می‌شود. */
+.board-menu.share-panel {
+  inset-inline: auto 0;
   inline-size: min(360px, calc(100vw - 48px));
   max-block-size: calc(100dvh - 80px);
 }
@@ -1586,17 +1873,85 @@ body {
   pointer-events: none;
 }
 
-/* ابزارِ فعالِ همتاها — بالا-انتها (در RTL سمتِ چپ)، جدا از نوارِ inline-start. */
-.board-peers {
+/* گوشه‌ی بالا-انتها (در RTL سمتِ چپ): همکارانِ حاضر و دکمه‌ی اشتراک‌گذاری. */
+.board-corner {
   position: absolute;
-  inset-block-start: 12px;
-  inset-inline-end: 12px;
-  z-index: 7;
+  inset-block-start: var(--hb-overlay-gap, 16px);
+  inset-inline-end: var(--hb-overlay-gap, 16px);
+  z-index: 11; /* زیرِ خوشه‌ی کنترل، تا منوی بازِ آن با کلیک روی این گوشه هم بسته شود */
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+/* پنلِ بازِ اشتراک‌گذاری روی همه‌چیز می‌آید، حتی خوشه‌ی کنترل و پنلِ کامنت. */
+.board-corner:has([aria-expanded="true"]) {
+  z-index: 13;
+}
+
+.board-share {
+  position: relative;
+  flex: none;
+  pointer-events: auto;
+}
+
+/* هم‌قدِ خوشه‌ی کنترلِ روبه‌رویش. */
+.board-share__btn {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  block-size: 42px;
+  padding-block: 0;
+  font-size: 14px;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+}
+
+.board-share__btn:hover {
+  background: color-mix(in srgb, var(--hb-accent) 88%, #000);
+}
+
+/* همکاران وسطِ بلندیِ دکمه‌اند و نفرِ بعدی زیرشان می‌آید. */
+.board-peers {
   display: flex;
   flex-direction: column;
   gap: 6px;
   align-items: flex-end;
-  pointer-events: none;
+  margin-block-start: 6px;
+}
+
+/* صفحه‌ی باریک: کنارِ نامِ بورد جای همکاران نیست، پس زیرِ ردیفِ بالا می‌روند. */
+@media (max-width: 900px) {
+  .board-peers {
+    position: absolute;
+    inset-block-start: 50px;
+    inset-inline-end: 0;
+    margin-block-start: 0;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .board-share__btn {
+    inline-size: 42px;
+    padding-inline: 0;
+  }
+
+  /* فقط از دیده پنهان است؛ نامِ دکمه برای صفحه‌خوان همین نوشته است. */
+  .board-share__label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* جای دکمه در همان ردیف. */
+  .board-shell:has(.board-share) .board-chrome {
+    max-inline-size: calc(100% - 2 * var(--hb-overlay-gap, 16px) - 50px);
+  }
 }
 
 .board-peer {
@@ -1630,76 +1985,223 @@ body {
   content: "· ";
 }
 
-/* پالتِ استیکیِ ۱۲رنگه (PLAN §۷٫۳) — کنارِ نوارِ عمودی (inline-start)، وسطِ عمودی؛
-   فقط وقتی ابزارِ استیکی فعال است. رنگِ استیکیِ بعدی را می‌گذارد (getPalette). */
+/* انتخابگرهای کنارِ نوار ابزار. کارت و جایشان مالِ خودِ نوار است (`hb-toolbar__beside`)؛ اینجا فقط چیدمانِ داخل. */
 .board-palette {
-  position: absolute;
-  inset-inline-start: 68px;
-  inset-block-start: 50%;
-  z-index: 7;
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(3, 32px);
+  gap: 8px;
   padding: 8px;
-  background: var(--hb-surface);
-  border: 1px solid var(--hb-border);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
-  transform: translateY(-50%);
 }
 
 .board-swatch {
-  inline-size: 26px;
-  block-size: 26px;
+  inline-size: 32px;
+  block-size: 32px;
   padding: 0;
-  border: 2px solid transparent;
-  border-radius: 8px;
+  border: 1px solid rgb(31 33 38 / 10%);
+  border-radius: 6px;
   cursor: pointer;
 }
 
-.board-swatch.is-selected {
-  outline: 2px solid var(--hb-accent);
+.board-swatch:hover {
+  border-color: rgb(31 33 38 / 35%);
+}
+
+.board-swatch[aria-pressed="true"] {
+  outline: 2px solid #1f2126;
   outline-offset: 2px;
 }
 
-/* فلای‌اوتِ واریانتِ شکل/کانکتور — کنارِ نوارِ عمودی (مثلِ پالتِ استیکی)، ستونی و آیکونی. */
-.board-flyout {
-  position: absolute;
-  inset-inline-start: 68px;
-  inset-block-start: 50%;
-  z-index: 7;
-  display: flex;
-  flex-direction: column;
+.board-variants {
+  display: grid;
   gap: 4px;
-  padding: 6px;
-  background: var(--hb-surface);
-  border: 1px solid var(--hb-border);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
-  transform: translateY(-50%);
 }
 
-.board-flyout__btn {
-  display: inline-flex;
+.board-variants__rows {
+  display: grid;
+  gap: 2px;
+}
+
+/* شکل‌ها از خط‌ها جدا؛ در قلم، ابزار از ضخامت و رنگ. */
+.board-variants > div + div {
+  padding-block-start: 4px;
+  border-block-start: 1px solid rgb(31 33 38 / 10%);
+}
+
+/* صفحه‌ی کوتاه (گوشیِ خوابیده): نوارِ وسط‌چین از بالا زیرِ خوشه‌ی عنوان می‌رفت و ابزارِ اول کلیک نمی‌خورد. */
+@media (max-height: 590px) {
+  .board-canvas .hb-toolbar--vertical {
+    inset-block-start: 66px;
+    max-block-size: calc(100% - 66px - var(--hb-overlay-gap, 16px));
+    transform: none;
+  }
+}
+
+/* ── نوارِ چیزِ انتخاب‌شده و منوی راست‌کلیک ──
+   لایه چپ‌به‌راست است و جای هر جعبه با transform می‌آید، چون از مختصاتِ بوم حساب شده (استثنای P6)؛ محتوای جعبه‌ها راست‌به‌چپ است.
+   مثلِ نوار ابزار در هر دو تم روشن‌اند. */
+.board-floats {
+  position: absolute;
+  inset: 0;
+  z-index: 8; /* بالای نوار ابزار (۶) و مکان‌نماها (۷)، زیرِ خوشه‌ی عنوان و پنل‌هایش (۱۲) */
+  overflow: hidden;
+  pointer-events: none;
+  direction: ltr;
+}
+
+.board-floats--menu {
+  z-index: 13;
+}
+
+.board-float {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0; /* لبه‌ی چپ، چون سمت را جهتِ خودِ جعبه (راست‌به‌چپ) معلوم می‌کند، نه جهتِ لایه */
+  inline-size: max-content;
+  padding: 4px;
+  color: #1f2126;
+  pointer-events: auto;
+  direction: rtl;
+  background: #ffffff;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px rgb(31 33 38 / 6%),
+    0 4px 16px rgb(31 33 38 / 12%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board-selection-bar,
+.board-choices {
+  display: flex;
+  gap: 2px;
+}
+
+.board-float .hb-tool:hover {
+  background: #f3f3f0;
+}
+
+.board-float .hb-tool.is-active {
+  color: #1f2126;
+  background: #e7e7e1;
+}
+
+.board-float .hb-tool:focus-visible,
+.board-context-menu__item:focus-visible {
+  outline: 2px solid #3b6fd4;
+  outline-offset: -2px;
+}
+
+.board-selection-bar__size {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* نمونه‌ی رنگِ فعلی روی خودِ دکمه؛ پُر یعنی زمینه، حلقه یعنی خط. */
+.board-chip {
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(31 33 38 / 18%);
+}
+
+.board-chip--ring {
+  mask: radial-gradient(circle, transparent 6px, #000000 6.5px);
+}
+
+.board-chip-letter {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.board-chip-letter__ink {
+  inline-size: 20px;
+  block-size: 4px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgb(31 33 38 / 18%);
+}
+
+/* انتخاب‌شده‌ها یک رنگ نیستند. */
+.is-mixed {
+  background: conic-gradient(#e03131, #f08c00, #2f9e44, #1971c2, #6741d9, #e03131);
+}
+
+/* بی‌رنگ: خطِ قرمزِ مورب روی سفید. */
+.board-chip.is-none,
+.board-swatch--none {
+  background: linear-gradient(135deg, #ffffff 46%, #e03131 46%, #e03131 54%, #ffffff 54%);
+}
+
+.board-palette--wide {
+  grid-template-columns: repeat(6, 32px);
+}
+
+.board-line-picker__kinds {
+  display: flex;
+  justify-content: space-between;
+  padding-block-start: 4px;
+  border-block-start: 1px solid rgb(31 33 38 / 10%);
+}
+
+/* گوشیِ خوابیده: یک ردیف، وگرنه گاهی نه بالای نوار جا می‌شود نه پایینش و روی خودِ نوار می‌افتد. */
+@media (max-height: 590px) and (min-width: 600px) {
+  .board-palette--wide {
+    grid-template-columns: repeat(12, 32px);
+  }
+}
+
+.board-context-menu {
+  min-inline-size: 208px;
+  max-block-size: calc(100% - 16px);
+  overflow-y: auto;
+}
+
+.board-context-menu__item {
+  display: flex;
+  gap: 24px;
   align-items: center;
-  justify-content: center;
-  inline-size: 34px;
-  block-size: 34px;
-  padding: 0;
-  color: var(--hb-fg);
+  justify-content: space-between;
+  inline-size: 100%;
+  block-size: 36px;
+  padding-inline: 12px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
   background: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
 }
 
-.board-flyout__btn:hover {
-  background: color-mix(in srgb, var(--hb-fg) 8%, transparent);
+.board-context-menu__item:hover {
+  background: #f3f3f0;
 }
 
-.board-flyout__btn.is-selected {
-  color: var(--hb-accent-fg);
-  background: var(--hb-accent);
+.board-context-menu__item kbd {
+  font-family: inherit;
+  font-size: 12px;
+  color: #6b6f76;
+}
+
+/* روی گوشی صفحه‌کلیدی نیست. */
+@media (hover: none) {
+  .board-context-menu__item kbd {
+    display: none;
+  }
+}
+
+.board-context-menu__line {
+  block-size: 1px;
+  margin-block: 4px;
+  margin-inline: 12px;
+  background: rgb(31 33 38 / 10%);
+}
+
+/* منوی راست‌کلیکِ خودِ موتور انگلیسی است؛ همان راست‌کلیک مالِ ما را باز می‌کند. */
+.board-shell .excalidraw .context-menu {
+  display: none;
 }
 
 /* ZoomControl پیش‌فرض bottom-start است (در RTL راست) و با نوارِ عمودیِ center-startِ

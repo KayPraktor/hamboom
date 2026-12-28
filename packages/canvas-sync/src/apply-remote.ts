@@ -1,4 +1,5 @@
 import {
+  clearMeasureCache,
   commitSystemUpdate,
   createFontString,
   measureLineWidth,
@@ -52,6 +53,9 @@ function byIndex(a: SceneElement, b: SceneElement): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** ظرفِ یک نوشته، از سند یا از صحنه. */
+type FindContainer = (id: string) => { type: string; width: number } | undefined;
+
 /**
  * ★★ بازمحاسبه‌ی `text` از `originalText` — نیمه‌ی دومِ
  * [ADR-034](../../../ARCHITECTURE_DECISIONS.md#adr-034).
@@ -68,20 +72,125 @@ function byIndex(a: SceneElement, b: SceneElement): number {
  *
  * از `wrapTextGreedy` و `measureLineWidth`ِ **خودِ M1** استفاده می‌کند، نه یک
  * الگوریتمِ دوم (ADR-024).
+ *
+ * ★ **سطرهایی که موتورِ نویسنده شکسته، اگر درست باشند دست نمی‌خورند.** شکستنِ
+ * دوباره همان سطرها را نمی‌دهد: موتور بعد از خطِ تیره هم می‌شکند، و پهنای یک سطر
+ * در دو دستگاه یک مو فرق دارد. بازمحاسبه فقط برای `text`ی است که عقب مانده
+ * (ادغام) یا سطرش از جایش بیرون می‌زند.
+ *
+ * ⚠️ دومی فقط احتیاط نیست: تا ۱۴۰۵/۱۰/۰۷ اینجا **عددِ** `fontFamily` به‌جای نامش
+ * به canvas می‌رفت (`"20px 5"`). مرورگر چنین فونتی را **بی‌صدا** نادیده می‌گیرد و
+ * با ۱۰ پیکسل می‌سنجد، پس نوشته‌ی چندسطری بعد از رفرش یک سطرِ بریده می‌شد و با
+ * اولین جابه‌جایی همان‌طور در سند می‌نشست. آن بوردها هم اینجا درست می‌شوند.
+ *
+ * ⚠️ لحظه‌ی بازشدنِ بورد هنوز نمی‌شود درباره‌ی پهنا قضاوت کرد:
+ * [`refitWhenFontArrives`](#).
  */
-function withRecomputedText(element: HbElement): HbElement {
+function withRecomputedText(element: HbElement, findContainer: FindContainer): HbElement {
   if (element.type !== "text") return element;
-  const { originalText, fontSize, fontFamily, width } = element;
-  if (typeof originalText !== "string" || width <= 0) return element;
+  const { originalText, fontSize, width, containerId, autoResize } = element;
+  if (typeof originalText !== "string") return element;
+  // متنِ آزاد ظرفی ندارد که در آن بشکند؛ پهنایش همان پهنای خودش است.
+  if (containerId === null && autoResize) {
+    return element.text === originalText ? element : { ...element, text: originalText };
+  }
 
-  const fontString = createFontString(fontSize, String(fontFamily));
+  const container = containerId === null ? undefined : findContainer(containerId);
+  const room = container ? labelRoom(container, fontSize) : width;
+  if (room <= 0) return element;
+
   const measure = (line: string, size: number): number =>
-    measureLineWidth(line, createFontString(size, String(fontFamily)));
+    measureLineWidth(line, createFontString(size, FONT_NAME));
   // اگر canvas در دسترس نباشد `NaN` برمی‌گردد (عمدیِ M1) — آن‌وقت wrap بی‌معنی
   // است و بهتر است `text` دست‌نخورده بماند تا اینکه با عرضِ غلط شکسته شود.
-  if (Number.isNaN(measureLineWidth("م", fontString))) return element;
+  if (Number.isNaN(measure("م", fontSize))) return element;
 
-  return { ...element, text: wrapTextGreedy(originalText, width, fontSize, measure).join("\n") };
+  const fits = (line: string): boolean => measure(line, fontSize) <= room * DEVICE_SLACK;
+  if (
+    isWrapOf(element.text, originalText) &&
+    (!isFontReady() || element.text.split("\n").every(fits))
+  ) {
+    return element;
+  }
+
+  return { ...element, text: wrapTextGreedy(originalText, room, fontSize, measure).join("\n") };
+}
+
+/**
+ * نامِ فونتِ نوشته‌های بوم — همان `HB_FONT_NAME`ِ `canvas-core` که از آن پکیج export
+ * نشده. تستِ همین فایل برابری‌شان را نگه می‌دارد.
+ */
+export const FONT_NAME = "Excalifont";
+
+/** یک حرفِ فارسی، فاصله، و یک حرفِ لاتین — هر دو فایلی که نوشته‌ی فارسی لازم دارد. */
+const FONT_SAMPLE = "ب a";
+
+/** در jsdom فونتی نیست که منتظرش بمانیم. */
+function isFontReady(): boolean {
+  const fonts = document.fonts as FontFaceSet | undefined;
+  return fonts?.check(`20px ${FONT_NAME}`, FONT_SAMPLE) ?? true;
+}
+
+const waitingForFont = new WeakSet<CanvasApi>();
+
+/**
+ * سطرها را وقتی فونت رسید یک بار دیگر می‌سنجد.
+ *
+ * بوم تا آمدنِ حرف‌های فارسی صبر می‌کند، ولی لاتین — و **فاصله** — در فایلِ دیگری
+ * از همان فونت است که موتور تازه بعد از بالا آمدن می‌آورد. سندِ بورد پیش از آن
+ * می‌رسد و با فونتِ جایگزین هر فاصله ۳ پیکسل باریک‌تر سنجیده می‌شد (نوشته‌ی ۲۰
+ * پیکسلی، Chromium): سه سطر دو سطر می‌شد.
+ */
+function refitWhenFontArrives(api: CanvasApi): void {
+  if (typeof document === "undefined" || isFontReady() || waitingForFont.has(api)) return;
+  waitingForFont.add(api);
+  void document.fonts
+    .load(`20px ${FONT_NAME}`, FONT_SAMPLE)
+    .then(() => {
+      clearMeasureCache(); // پهناهای فونتِ جایگزین
+      const scene = api.getSceneElementsIncludingDeleted();
+      const byId = new Map(scene.map((element) => [element.id, element]));
+      const refitted = scene.map(
+        (element) =>
+          withRecomputedText(element as unknown as HbElement, (id) =>
+            byId.get(id),
+          ) as unknown as SceneElement,
+      );
+      if (refitted.some((element, at) => element !== scene[at])) commitSystemUpdate(api, refitted);
+    })
+    // فونت نرسید (قطعیِ شبکه): سطرهای ثبت‌شده همان‌طور که هستند می‌مانند.
+    .catch(() => undefined)
+    .finally(() => waitingForFont.delete(api));
+}
+
+/** سطری که روی دستگاهِ نویسنده جا شده، روی این یکی هم جا شده حساب می‌شود. */
+const DEVICE_SLACK = 1.02;
+
+/**
+ * جای نوشته داخلِ ظرفش — همان `getBoundTextMaxWidth`ِ موتور، که بیرونش
+ * export نشده.
+ *
+ * `width`ِ خودِ نوشته جایش را نمی‌گوید: یا پهنای بلندترین سطرِ **فعلی** است، یا
+ * عددِ ثابتِ لحظه‌ی ساخت (استیکی: ۱۸۸، در حالی که موتور در ۲۱۰ می‌شکند).
+ */
+function labelRoom({ type, width }: { type: string; width: number }, fontSize: number): number {
+  const padding = 10;
+  if (type === "arrow") return Math.max(width * 0.7, fontSize * 11);
+  if (type === "ellipse") return Math.round((width / 2) * Math.SQRT2) - padding;
+  if (type === "diamond") return Math.round(width / 2) - padding;
+  return width - padding;
+}
+
+/** آیا `text` همان `originalText` است که فقط شکسته شده؟ فاصله‌ی سرِ شکستگی حذف می‌شود. */
+function isWrapOf(text: string, originalText: string): boolean {
+  let at = 0;
+  for (const line of text.split("\n")) {
+    if (!originalText.startsWith(line, at)) return false;
+    at += line.length;
+    while (originalText[at] === " ") at += 1;
+    if (originalText[at] === "\n") at += 1;
+  }
+  return at >= originalText.length;
 }
 
 /**
@@ -95,8 +204,13 @@ export function applyRemoteChangesToScene(api: CanvasApi, changes: ElementChange
   const merged = new Map<string, SceneElement>();
   for (const element of api.getSceneElementsIncludingDeleted()) merged.set(element.id, element);
 
+  const incoming = new Map(changes.upserted.map((element) => [element.id, element]));
+  const findContainer: FindContainer = (id) => incoming.get(id) ?? merged.get(id);
   for (const element of changes.upserted) {
-    merged.set(element.id, toExcalidraw(withRecomputedText(element)) as unknown as SceneElement);
+    merged.set(
+      element.id,
+      toExcalidraw(withRecomputedText(element, findContainer)) as unknown as SceneElement,
+    );
   }
   for (const id of changes.deleted) {
     const existing = merged.get(id);
@@ -105,6 +219,7 @@ export function applyRemoteChangesToScene(api: CanvasApi, changes: ElementChange
   }
 
   commitSystemUpdate(api, [...merged.values()].sort(byIndex));
+  refitWhenFontArrives(api);
 }
 
 /**
@@ -117,10 +232,13 @@ export function applyRemoteChangesToScene(api: CanvasApi, changes: ElementChange
  * (کارِ گام ۳٫۷). `assets` از گام ۳٫۶ با [`registerSceneAssets`](#) ثبت می‌شود.
  */
 export function replaceSceneDocument(api: CanvasApi, document: CanvasDocument): void {
+  const byId = new Map(document.elements.map((element) => [element.id, element]));
   const elements = document.elements.map(
-    (element) => toExcalidraw(withRecomputedText(element)) as unknown as SceneElement,
+    (element) =>
+      toExcalidraw(withRecomputedText(element, (id) => byId.get(id))) as unknown as SceneElement,
   );
   commitSystemUpdate(api, [...elements].sort(byIndex));
+  refitWhenFontArrives(api);
 }
 
 // ─────────────────────────────────────────────────────────────

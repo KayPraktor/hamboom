@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createClient } from "./client.ts";
 import { SdkError } from "./errors.ts";
@@ -112,9 +112,11 @@ describe("createClient", () => {
     const listing = client.boards.list();
     await new Promise((tick) => setTimeout(tick, 0));
     const leaving = client.auth.logout();
+    await new Promise((tick) => setTimeout(tick, 0));
+    expect(order).not.toContain("/auth/logout");
     finishRefresh();
     await Promise.all([listing, leaving]);
-    expect(order.indexOf("/auth/logout")).toBeGreaterThan(order.indexOf("/auth/refresh"));
+    expect(order).toContain("/auth/logout");
     expect(client.getAccessToken()).toBeNull();
   });
 
@@ -130,6 +132,113 @@ describe("createClient", () => {
     client.setAccessToken("old");
     await expect(client.me.get()).rejects.toMatchObject({ status: 401 });
     expect(ended).toBe(true);
+  });
+
+  describe("قطعیِ شبکه خروج نیست", () => {
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    const gateway = () => Promise.resolve(new Response("<html>502</html>", { status: 502 }));
+    const busy = () => Promise.resolve(json(429, err("RATE_LIMITED")));
+
+    it.each([
+      ["به سرور نرسید", lost],
+      ["۵۰۲ از پروکسی", gateway],
+      ["سقفِ نرخ", busy],
+      ["پاسخِ ۲۰۰ی بی‌توکن", () => Promise.resolve(new Response("ok", { status: 200 }))],
+    ])("★★ refreshِ بی‌جواب خطا می‌دهد و نشست را تمام‌شده جا نمی‌زند: %s", async (_name, reply) => {
+      const ended = vi.fn();
+      const client = createClient({ baseUrl: "", onSessionEnded: ended, fetch: reply });
+      await expect(client.auth.refresh()).rejects.toBeInstanceOf(Error);
+      expect(ended).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [400, "VALIDATION_ERROR"], // سرور به «کوکی نیست» همین را می‌گوید
+      [401, "TOKEN_REUSED"],
+    ])("جوابِ %i ِ سرور یعنی نشست واقعاً تمام است", async (status, code) => {
+      const ended = vi.fn();
+      const client = createClient({
+        baseUrl: "",
+        onSessionEnded: ended,
+        fetch: () => Promise.resolve(json(status, err(code))),
+      });
+      expect(await client.auth.refresh()).toBe(false);
+      expect(ended).toHaveBeenCalledExactlyOnceWith({ code });
+    });
+
+    it("★★ وسطِ کار: درخواست خطای خودِ قطعی را می‌دهد و درخواستِ بعدی ادامه می‌دهد", async () => {
+      const ended = vi.fn();
+      let refreshes = 0;
+      const client = createClient({
+        baseUrl: "",
+        onSessionEnded: ended,
+        fetch: (url, init) => {
+          if (url === "/auth/refresh") {
+            refreshes += 1;
+            return refreshes === 1 ? gateway() : Promise.resolve(json(200, { accessToken: "new" }));
+          }
+          const auth = (init.headers as Record<string, string>).authorization;
+          return Promise.resolve(
+            auth === "Bearer new" ? json(200, { boards: [] }) : json(401, err("UNAUTHORIZED")),
+          );
+        },
+      });
+      client.setAccessToken("old");
+      await expect(client.boards.list()).rejects.toMatchObject({ status: 502 });
+      expect(ended).not.toHaveBeenCalled();
+      await client.boards.list();
+      expect(client.getAccessToken()).toBe("new");
+    });
+
+    it("خروج پشتِ refreshی که شکست خورد هم انجام می‌شود", async () => {
+      let failRefresh: () => void = () => undefined;
+      const client = createClient({
+        baseUrl: "",
+        fetch: (url) => {
+          if (url === "/auth/refresh")
+            return new Promise((_done, fail) => {
+              failRefresh = () => fail(new TypeError("Failed to fetch"));
+            });
+          return Promise.resolve(
+            url === "/auth/logout" ? json(200, { ok: true }) : json(401, err("UNAUTHORIZED")),
+          );
+        },
+      });
+      client.setAccessToken("old");
+      const listing = client.boards.list().catch(() => "failed");
+      await new Promise((tick) => setTimeout(tick, 0));
+      const leaving = client.auth.logout();
+      failRefresh();
+      await leaving;
+      expect(await listing).toBe("failed");
+      expect(client.getAccessToken()).toBeNull();
+    });
+
+    it("★ refreshِ دستی و refreshِ یک درخواست با هم یکی‌اند؛ دو چرخش با یک کوکی نشست را می‌سوزاند", async () => {
+      let refreshes = 0;
+      let finish: () => void = () => undefined;
+      const client = createClient({
+        baseUrl: "",
+        fetch: (url, init) => {
+          if (url === "/auth/refresh") {
+            refreshes += 1;
+            return new Promise((done) => {
+              finish = () => done(json(200, { accessToken: "new" }));
+            });
+          }
+          const auth = (init.headers as Record<string, string>).authorization;
+          return Promise.resolve(
+            auth === "Bearer new" ? json(200, { boards: [] }) : json(401, err("UNAUTHORIZED")),
+          );
+        },
+      });
+      const manual = client.auth.refresh();
+      const listing = client.boards.list();
+      await new Promise((tick) => setTimeout(tick, 0));
+      expect(refreshes).toBe(1);
+      finish();
+      expect(await manual).toBe(true);
+      await listing;
+    });
   });
 
   it("query string درست ساخته می‌شود (فیلترِ فهرست)", async () => {
@@ -215,7 +324,8 @@ describe("createClient", () => {
       baseUrl: "",
       fetch: (url, init) => {
         seen.push({ url, credentials: init.credentials });
-        if (url.endsWith("/auth/refresh")) return Promise.resolve(json(200, { accessToken: "new" }));
+        if (url.endsWith("/auth/refresh"))
+          return Promise.resolve(json(200, { accessToken: "new" }));
         assetHits += 1;
         return Promise.resolve(
           assetHits === 1

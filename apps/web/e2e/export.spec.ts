@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 
 import { readFixtures } from "./fixtures.ts";
-import { loginAs } from "./panel-ui.ts";
+import { loginAs, pickMoreTool } from "./panel-ui.ts";
 
 /**
  * خروجیِ بورد، از کلیکِ کاربر تا فایلی که یک برنامه‌ی دیگر بازش می‌کند — M7 فاز ۳.
@@ -103,7 +103,7 @@ test("★★ صاحبِ بورد PNG، SVG و PDF را دانلود می‌کن�
   }, PINK);
   const chooser = page.waitForEvent("filechooser");
   const committed = page.waitForResponse((r) => r.url().endsWith("/commit") && r.ok());
-  await page.getByRole("button", { name: "تصویر", exact: true }).click();
+  await pickMoreTool(page, "تصویر");
   await (
     await chooser
   ).setFiles({
@@ -193,7 +193,7 @@ test("★ بیننده هم خروجی می‌گیرد، و فقط همان فر
   await page.getByRole("button", { name: "گزینه‌های بورد" }).click();
   await expect(page.getByRole("menuitem", { name: "حذفِ بورد" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "خروجی…" }).click();
-  await page.getByRole("combobox", { name: "محدوده" }).selectOption({ label: "فریم: Frame" });
+  await page.getByRole("combobox", { name: "محدوده" }).selectOption({ label: "فریم" });
   await page.getByRole("radio", { name: "۱×" }).check();
   await page.screenshot({ path: test.info().outputPath("panel.png") });
   const { width, height, pink, ink } = await inspectImage(browser, (await download(page)).bytes);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatJalaliDate,
   formatJalaliDateTime,
+  formatJalaliRecent,
   formatJalaliShort,
   jalaliParts,
   jalaliYear,
@@ -92,5 +93,21 @@ describe("formatJalaliShort / DateTime", () => {
     const dt = formatJalaliDateTime(MORDAD);
     expect(dt).toContain("مرداد");
     expect(dt.length).toBeGreaterThan(formatJalaliDate(MORDAD).length);
+  });
+});
+
+describe("formatJalaliRecent", () => {
+  // ۷ دی ۱۴۰۵، ساعتِ ۱۴:۳۰ به وقتِ تهران
+  const now = new Date("2026-12-28T11:00:00Z");
+
+  it("امروز و دیروز را با ساعت می‌گوید و قدیمی‌تر را با تاریخ", () => {
+    expect(formatJalaliRecent(new Date("2026-12-28T05:35:00Z"), now)).toBe("امروز ۰۹:۰۵");
+    expect(formatJalaliRecent(new Date("2026-12-27T11:00:00Z"), now)).toBe("دیروز ۱۴:۳۰");
+    expect(formatJalaliRecent(new Date("2026-12-26T11:00:00Z"), now)).toBe("۱۴۰۵/۱۰/۰۵");
+  });
+
+  it("مرزِ روز نیمه‌شبِ تهران است، نه UTC و نه ۲۴ ساعتِ گذشته", () => {
+    expect(formatJalaliRecent(new Date("2026-12-27T20:30:00Z"), now)).toBe("امروز ۰۰:۰۰");
+    expect(formatJalaliRecent(new Date("2026-12-27T20:29:00Z"), now)).toBe("دیروز ۲۳:۵۹");
   });
 });

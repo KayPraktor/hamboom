@@ -21,10 +21,13 @@ export const fa = {
   "tool.comment": "کامنت",
   "tool.eraser": "پاک‌کن",
   "tool.laser": "لیزر",
+  // دکمه‌های نوارِ عمودی که چند ابزار دارند
+  "tool.shapes": "شکل و خط",
+  "tool.more": "بیشتر",
 
   // کنش‌ها
-  "action.undo": "برگردان",
-  "action.redo": "دوباره",
+  "action.undo": "واگرد",
+  "action.redo": "ازنو",
   "action.copy": "کپی",
   "action.paste": "چسباندن",
   "action.delete": "حذف",

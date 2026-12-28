@@ -11,6 +11,7 @@ function show(signOut: SessionValue["signOut"]): void {
     user: null,
     teams: [],
     establish: vi.fn(),
+    retry: vi.fn(),
     signOut,
   };
   render(

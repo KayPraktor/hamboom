@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { readFixtures } from "./fixtures.ts";
-import { loginAs } from "./panel-ui.ts";
+import { loginAs, pickMoreTool } from "./panel-ui.ts";
 
 /**
  * «بوردِ جدید» از قالب، و تکثیر — از کلیکِ کاربر تا چیزی که روی بوم می‌بیند (M7 فاز ۴).
@@ -137,7 +137,7 @@ test("از قالب بورد می‌سازد؛ تکثیرش تصویر را هم
   }, PINK);
   const chooser = page.waitForEvent("filechooser");
   const committed = page.waitForResponse((r) => r.url().endsWith("/commit") && r.ok());
-  await page.getByRole("button", { name: "تصویر", exact: true }).click();
+  await pickMoreTool(page, "تصویر");
   await (
     await chooser
   ).setFiles({ name: "pink.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") });
@@ -146,12 +146,12 @@ test("از قالب بورد می‌سازد؛ تکثیرش تصویر را هم
   await settled(page);
 
   await page.goto("/dashboard");
-  const card = (title: string) =>
-    page.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
+  // قالب‌ها در نوارِ خودِ صفحه هم هستند؛ کارت یعنی بوردِ فهرست.
+  const cards = page.locator(".board-card");
+  const card = (title: string) => cards.filter({ has: page.getByText(title, { exact: true }) });
   await card("تخته‌ی کانبان").getByRole("button", { name: "گزینه‌های بورد" }).click();
   await page.getByRole("menuitem", { name: "تکثیر" }).click();
-  const copy = page
-    .getByRole("listitem")
+  const copy = cards
     .filter({ hasText: "تخته‌ی کانبان" })
     .filter({ hasNot: page.getByText("تخته‌ی کانبان", { exact: true }) });
   await expect(copy).toHaveCount(1);

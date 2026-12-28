@@ -11,6 +11,9 @@
  *    شوند**. عمداً بالاترین ظرفِ هر ناحیه هدف است (نه دکمه‌های تک)، تا کم‌شکننده بماند:
  *      · `.FixedSideContainer_side_top` = کلِ نوارِ بالا (منو + نوار ابزار + کتابخانه)
  *      · `.layer-ui__wrapper__footer`   = فوترِ پایین (بزرگ‌نمایی + undo/redo)
+ *      · `.App-bottom-bar`              = نوارِ پایینِ **گوشی** (منوی اصلی، حذف، undo/redo)
+ *    ⚠️ موتور برای صفحه‌ی باریک رابطِ جدایی می‌سازد که به‌جای فوتر این نوار را دارد. تا اضافه نشده بود، کاربرِ گوشی منوی
+ *    انگلیسیِ موتور را می‌دید و «Reset the canvas»ش کلِ بورد را پاک می‌کرد. نگهبان: `canvas-chrome.test.tsx`.
  *    زوم را `ZoomControl`ِ خودمان می‌دهد و undo با `Ctrl+Z` (bindUndoShortcuts) کار می‌کند.
  */
 
@@ -19,6 +22,7 @@
 }
 
 .hb-canvas--chromeless .excalidraw .FixedSideContainer_side_top,
-.hb-canvas--chromeless .excalidraw .layer-ui__wrapper__footer {
+.hb-canvas--chromeless .excalidraw .layer-ui__wrapper__footer,
+.hb-canvas--chromeless .excalidraw .App-bottom-bar {
   display: none;
 }

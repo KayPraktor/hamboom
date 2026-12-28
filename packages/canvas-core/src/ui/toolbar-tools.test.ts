@@ -1,7 +1,7 @@
 import { fa } from "@hamboom/i18n";
 import { describe, expect, it } from "vitest";
 
-import { HB_TOOLS, toolForShortcut } from "./toolbar-tools";
+import { HB_TOOLBAR_SLOTS, HB_TOOLS, toolForShortcut } from "./toolbar-tools";
 
 describe("HB_TOOLS", () => {
   it("★ ۱۲ ابزار با شناسه‌های یکتا", () => {
@@ -19,6 +19,17 @@ describe("HB_TOOLS", () => {
     for (const tool of HB_TOOLS) {
       expect(tool.labelKey in fa).toBe(true);
     }
+  });
+});
+
+describe("HB_TOOLBAR_SLOTS", () => {
+  it("★ هر ابزار دقیقاً در یک خانه‌ی نوارِ عمودی هست (ابزارِ نو بی‌دکمه نمانَد)", () => {
+    const placed = HB_TOOLBAR_SLOTS.flatMap((slot) => slot.tools);
+    expect([...placed].sort()).toEqual(HB_TOOLS.map((tool) => tool.id).sort());
+  });
+
+  it("هر برچسبِ خانه در کاتالوگِ فارسی وجود دارد", () => {
+    for (const slot of HB_TOOLBAR_SLOTS) expect(slot.labelKey in fa).toBe(true);
   });
 });
 

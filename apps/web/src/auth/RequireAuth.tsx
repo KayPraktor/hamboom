@@ -2,6 +2,7 @@ import { Navigate, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import "./return-to.ts";
+import { OfflineNotice } from "./OfflineNotice.tsx";
 import { useSession } from "./session-context.ts";
 import { SuspendedNotice } from "./SuspendedNotice.tsx";
 
@@ -39,5 +40,6 @@ export function RequireAuth({
     // ★ M6 ۵٫۲ (ADR-066 §۴): بدونِ Navigate به /login — آن‌جا OTPِ بی‌صدا فقط کاربر را سردرگم می‌کند.
     return <SuspendedNotice />;
   }
+  if (status === "offline") return <OfflineNotice />;
   return <>{children}</>;
 }

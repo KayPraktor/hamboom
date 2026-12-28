@@ -85,6 +85,6 @@ describe("frameNameLabels", () => {
   it("فریمِ بی‌نام همان برچسبی را می‌گیرد که روی بوم دیده می‌شود", () => {
     const frame = { ...engine(createFrame({ x: 0, y: 0, authorId: "u" })), name: null };
     const [label] = frameNameLabels([frame as unknown as ExportElement], () => 10);
-    expect((label as unknown as { text: string }).text).toBe("Frame");
+    expect((label as unknown as { text: string }).text).toBe("فریم");
   });
 });

@@ -16,6 +16,7 @@ export { toPersianDigits, toLatinDigits, formatNumber, formatRial, formatToman }
 export {
   formatJalaliDate,
   formatJalaliDateTime,
+  formatJalaliRecent,
   formatJalaliShort,
   jalaliParts,
   jalaliYear,

@@ -71,12 +71,14 @@ describe("پنلِ خروجی", () => {
   it.each([
     ["انتخاب‌شده‌ها (۲)", { kind: "selection", ids: ["a", "b"] }],
     ["فریم: ایده‌ها", { kind: "frame", id: "f2" }],
+    ["فریم", { kind: "frame", id: "f3" }],
   ])("محدوده‌ی «%s» همان را خروجی می‌گیرد", async (label, scope) => {
     const { onExport, user } = renderPanel({
       selectedIds: ["a", "b"],
       frames: [
         { id: "f1", name: "اسپرینت" },
         { id: "f2", name: "ایده‌ها" },
+        { id: "f3", name: null },
       ],
     });
     await user.selectOptions(screen.getByRole("combobox", { name: "محدوده" }), label);
@@ -154,7 +156,6 @@ describe("منوی بورد", () => {
         onRedo={noop}
         onRename={noop}
         onDelete={noop}
-        onShare={() => {}}
         onExport={onExport}
         onHistory={noop}
         onClose={onClose}

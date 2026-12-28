@@ -20,6 +20,12 @@ export async function fillLogin(page: Page, phone: string): Promise<void> {
   await page.getByRole("button", { name: "ورود" }).click();
 }
 
+/** ابزارهای کم‌مصرفِ بورد (دست، تصویر، لیزر) دکمه‌ی خودشان را ندارند و زیرِ «بیشتر» اند. */
+export async function pickMoreTool(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "بیشتر", exact: true }).click();
+  await page.getByRole("menuitemradio", { name }).click();
+}
+
 /**
  * ★ step-upِ درجا: فرمِ ۴۲۸ ظاهر می‌شود، کد می‌گیریم، تایید می‌کنیم.
  *

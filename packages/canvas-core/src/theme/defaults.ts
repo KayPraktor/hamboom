@@ -48,6 +48,8 @@ export const HB_SHAPE_DEFAULTS = {
 /** فریم. */
 export const HB_FRAME_DEFAULTS = {
   ...HB_ELEMENT_LOOK,
+  /** نامِ فریمی که کاربر نامی رویش نگذاشته؛ وگرنه موتور «Frame» می‌نویسد. */
+  name: "فریم",
   width: HB_SIZE.frame.width,
   height: HB_SIZE.frame.height,
   strokeColor: HB_UI_COLORS.borderStrong,

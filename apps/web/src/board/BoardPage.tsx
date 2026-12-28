@@ -1,24 +1,27 @@
 import {
   createDrawTool,
   createImageTool,
+  createPolygonTool,
   createStickyTool,
   type DrawStrokeOutbound,
   type DrawTool,
   fromExcalidraw,
   getKind,
   HamboomCanvas,
-  type HamboomCanvasProps,
-  type HbShapeKind,
-  HB_STICKY_PALETTE,
+  type HbPen,
+  type HbPolygonKind,
+  HB_FRAME_DEFAULTS,
   HB_TOOLS,
   type ImageAssetOutbound,
   type ImageTool,
   PeerCursors,
+  penInkWidth,
+  type PolygonPreview,
+  type PolygonTool,
   sceneToOverlayPixel,
   type StickyTool,
   type StrokePoint,
   Toolbar,
-  toolForShortcut,
   type ToolId,
   viewportCoordsToSceneCoords,
   ZoomControl,
@@ -41,12 +44,11 @@ import {
   YjsSyncAdapter,
 } from "@hamboom/canvas-sync";
 import { t } from "@hamboom/i18n";
-import { SdkError } from "@hamboom/sdk";
 import type { BoardVersion, CommentAnchor, HbElement, HbStickyColor } from "@hamboom/shared-types";
 import { readDocument } from "@hamboom/ydoc-schema";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { type ChangeEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 
 import { api } from "../api/client.ts";
@@ -56,26 +58,36 @@ import { useRenameBoard, useTrashBoard } from "../dashboard/boards-queries.ts";
 import { MentionsLink } from "../mentions/MentionsLink.tsx";
 import { createApiAssetTransport } from "./asset-transport.ts";
 import { threadsKey, useBoardThreads } from "./board-comments.ts";
-import { downloadBoard } from "./board-export.ts";
+import { downloadBoard, renderBoardPreview } from "./board-export.ts";
+import { INK_COLORS } from "./board-colors.ts";
+import { rememberGrid, savedGrid } from "./board-grid.ts";
+import { bindBoardKeys } from "./board-keys.ts";
+import { boardPreviewKey, saveBoardPreview } from "./board-previews.ts";
+import { setCorners, shapeInHand, type ShapeKind, startShape } from "./board-shapes.ts";
 import { restoreChanges } from "./board-versions.ts";
+import { BoardGrid } from "./BoardGrid.tsx";
 import { BoardMenu } from "./BoardMenu.tsx";
 import { anchorAt, anchorPoint, elementsById } from "./comment-anchor.ts";
 import { type CommentNews, createCommentNews } from "./comment-news.ts";
 import { CommentPanel } from "./CommentPanel.tsx";
 import { CommentPins } from "./CommentPins.tsx";
+import { dropSelection, toolShownFor } from "./engine-tool.ts";
 import { ExportPanel, type ExportPanelProps } from "./ExportPanel.tsx";
 import { createGestureTracker } from "./gesture-tracker.ts";
 import { colorForId } from "./presence-color.ts";
 import { createSceneSignal } from "./scene-signal.ts";
-import { SharePanel } from "./SharePanel.tsx";
+import { SelectionLayer } from "./SelectionLayer.tsx";
+import { ShareButton } from "./ShareButton.tsx";
+import { CONNECTOR_VARIANTS, type ConnectorKind, toolFlyout } from "./tool-flyout.tsx";
+import { NOTHING_TO_UNDO, type UndoState, watchUndo } from "./undo-state.ts";
+import { useBoard } from "./use-board.ts";
+import type { CanvasApi } from "./use-canvas-selection.ts";
 import { VersionPreview, type VersionPreviewProps } from "./VersionPreview.tsx";
 import { VersionsPanel } from "./VersionsPanel.tsx";
+import { watchBoardPreview } from "./watch-board-preview.ts";
 
 /** دسته‌ی undoِ Yjs (از getterِ `adapter.undo`) — بدونِ importِ تایپِ جدا، از خودِ adapter مشتق می‌شود. */
 type UndoScope = NonNullable<YjsSyncAdapter["undo"]>;
-
-/** نوعِ apiِ موتور — از خودِ propِ `onReady` مشتق می‌شود (نه تعریفِ موازی). */
-type CanvasApi = Parameters<NonNullable<HamboomCanvasProps["onReady"]>>[0];
 
 /**
  * جای کنترل‌های شناور، تا «نمایشِ همه» چیزی را زیرشان نبرد: خوشه‌ی بالا، نوار ابزار و کنترلِ زوم.
@@ -124,9 +136,6 @@ function peerToolLabel(activeTool: string | null): string | null {
 /** ابزارهایی که چیزی را عوض نمی‌کنند. */
 const NAVIGATION: ReadonlySet<ToolId> = new Set(["select", "hand"]);
 
-/** واریانتِ کانکتور — پیکان (arrow) یا خطِ ساده (line). هر دو نوعِ نیتیوِ موتورند. */
-type ConnectorKind = "arrow" | "line";
-
 // ثابت‌های لیزر — بافرِ کوتاهِ دنباله، throttleِ emit، و مهلتِ پاک‌شدن پس از توقف.
 const LASER_TRAIL_MAX = 16;
 const LASER_EMIT_MS = 40;
@@ -149,134 +158,13 @@ function drawTrail(
   ctx.stroke();
 }
 
-// آیکونِ کوچکِ واریانت‌ها — SVGِ خطی، `currentColor` (با تمِ روشن/تیره هماهنگ).
-const shapeIcon: Readonly<Record<HbShapeKind, ReactNode>> = {
-  rectangle: (
-    <svg
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      aria-hidden="true"
-    >
-      <rect x="3" y="5" width="14" height="10" rx="1.5" />
-    </svg>
-  ),
-  ellipse: (
-    <svg
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      aria-hidden="true"
-    >
-      <ellipse cx="10" cy="10" rx="7" ry="5" />
-    </svg>
-  ),
-  diamond: (
-    <svg
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10 3 L17 10 L10 17 L3 10 Z" />
-    </svg>
-  ),
-};
-
-const connectorIcon: Readonly<Record<ConnectorKind, ReactNode>> = {
-  arrow: (
-    <svg
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 10 H15 M11 6 L15 10 L11 14" />
-    </svg>
-  ),
-  line: (
-    <svg
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M4 16 L16 4" />
-    </svg>
-  ),
-};
-
-const SHAPE_VARIANTS: readonly { kind: HbShapeKind; label: string; icon: ReactNode }[] = [
-  { kind: "rectangle", label: "مستطیل", icon: shapeIcon.rectangle },
-  { kind: "ellipse", label: "بیضی", icon: shapeIcon.ellipse },
-  { kind: "diamond", label: "لوزی", icon: shapeIcon.diamond },
-];
-
-const CONNECTOR_VARIANTS: readonly { kind: ConnectorKind; label: string; icon: ReactNode }[] = [
-  { kind: "arrow", label: "پیکان", icon: connectorIcon.arrow },
-  { kind: "line", label: "خط", icon: connectorIcon.line },
-];
-
-/**
- * فلای‌اوتِ واریانت — کنارِ نوارِ عمودی وقتی «شکل»/«کانکتور» فعال است (مثلِ پالتِ
- * استیکی). فقط انتخابِ **نوع** است؛ ساخت/سینک از خودِ موتور و مسیرِ 8.4 می‌آید.
- */
-function VariantFlyout<T extends string>({
-  label,
-  variants,
-  current,
-  onPick,
-}: {
-  label: string;
-  variants: readonly { kind: T; label: string; icon: ReactNode }[];
-  current: T;
-  onPick: (kind: T) => void;
-}) {
-  return (
-    <div className="board-flyout" role="group" aria-label={label}>
-      {variants.map((variant) => (
-        <button
-          key={variant.kind}
-          type="button"
-          className={`board-flyout__btn${current === variant.kind ? " is-selected" : ""}`}
-          title={variant.label}
-          aria-label={variant.label}
-          aria-pressed={current === variant.kind}
-          onClick={() => onPick(variant.kind)}
-        >
-          {variant.icon}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function BoardPage() {
   const { boardId } = useParams({ from: "/b/$boardId" });
   const { thread: openThreadId = null } = useSearch({ from: "/b/$boardId" });
   const { user } = useSession();
 
   // عنوان + بررسیِ دسترسی (۴۰۳/۴۰۴ اینجا معلوم می‌شود، پیش از mountِ بوم).
-  const board = useQuery({ queryKey: ["board", boardId], queryFn: () => api.boards.get(boardId) });
+  const { board, refused, recheck } = useBoard(boardId);
 
   const [canvasApi, setCanvasApi] = useState<CanvasApi | null>(null);
   const [connection, setConnection] = useState<ConnectionState | null>(null);
@@ -291,9 +179,11 @@ export function BoardPage() {
   // ★ نوار ابزار (گام ۹٫۱): ابزارِ فعال + رنگِ استیکیِ بعدی.
   const [activeToolId, setActiveToolId] = useState<ToolId>("select");
   const [palette, setPalette] = useState<HbStickyColor>("yellow");
-  // ★ واریانتِ شکل/کانکتور (پوششِ بیضی/لوزی/خطِ نوارِ نیتیو) — فلای‌اوت انتخابشان می‌کند.
-  const [shapeKind, setShapeKind] = useState<HbShapeKind>("rectangle");
+  // ★ نوعِ شکل و خط، و قلم — فلای‌اوت انتخابشان می‌کند.
+  const [shapeKind, setShapeKind] = useState<ShapeKind>("rectangle");
+  const [pen, setPen] = useState<HbPen>({ color: INK_COLORS[0]!.value, width: 1 });
   const [connectorKind, setConnectorKind] = useState<ConnectorKind>("arrow");
+  const [undoState, setUndoState] = useState<UndoState>(NOTHING_TO_UNDO);
   // ★ منوی سه‌نقطه + تنظیم‌های نمایشِ **محلی** (با همتاها هم‌گام نمی‌شوند — مثلِ View منوی میرو).
   const [menuOpen, setMenuOpen] = useState(false);
   /** آنچه پنلِ خروجی از صحنه لازم دارد، در لحظه‌ی بازشدن؛ `null` یعنی پنل بسته است. */
@@ -303,13 +193,12 @@ export function BoardPage() {
   > | null>(null);
   // تاریخچه (M7 فاز ۵): پنل، نسخه‌ای که در پیش‌نمایش باز است، و پلِ بازگردانی که فقط در حالِ اتصال هست.
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
   const [previewed, setPreviewed] = useState<BoardVersion | null>(null);
   const [restoreBridge, setRestoreBridge] = useState<Pick<
     VersionPreviewProps,
     "changesTo" | "onRestore"
   > | null>(null);
-  const [showGrid, setShowGrid] = useState(false); // gridModeEnabled — پیش‌فرضِ موتور خاموش
+  const [showGrid, setShowGrid] = useState(savedGrid);
   const [snapEnabled, setSnapEnabled] = useState(true); // objectsSnapModeEnabled — initialData روشن
   const [showPeerCursors, setShowPeerCursors] = useState(true); // گیتِ رندرِ PeerCursors
   // تغییرِ نامِ درجا (مثلِ «Click to rename» میرو) — از عنوان یا از منو باز می‌شود.
@@ -338,6 +227,7 @@ export function BoardPage() {
   const stickyToolRef = useRef<StickyTool | null>(null);
   const imageToolRef = useRef<ImageTool | null>(null);
   const drawToolRef = useRef<DrawTool | null>(null);
+  const polygonToolRef = useRef<PolygonTool | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
   // پل‌های پایدار به توابعِ داخلِ افکتِ اتصال (میانبرها/selectTool از اینها می‌خوانند).
@@ -349,7 +239,8 @@ export function BoardPage() {
   const undoScopeRef = useRef<UndoScope | null>(null);
   // لایه‌ی روکش: قلمِ محلی + دنباله‌ی لیزرِ همتاها. یک redraw برای هر دو (وگرنه با clearRect
   // همدیگر را پاک می‌کنند). refها تا redrawِ سطحِ effect/رویداد آخرین مقدار را ببیند.
-  const penPointsRef = useRef<StrokePoint[] | null>(null);
+  const penStrokeRef = useRef<{ points: StrokePoint[]; pen: HbPen } | null>(null);
+  const polygonRef = useRef<PolygonPreview | null>(null);
   const peersRef = useRef<PeerState[]>([]);
   const redrawOverlayRef = useRef<(() => void) | null>(null);
   // لیزر: بافرِ دنباله + throttleِ emit + مهلتِ پاک‌شدن پس از توقف.
@@ -372,6 +263,8 @@ export function BoardPage() {
   canCommentRef.current = canComment;
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
+  const penRef = useRef(pen);
+  penRef.current = pen;
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const activeToolIdRef = useRef(activeToolId);
@@ -464,7 +357,7 @@ export function BoardPage() {
           ctx,
           eph.points.map(([x, y]) => toPixel(x, y)),
           eph.color,
-          Math.max(1, eph.width * viewportRef.current.zoom),
+          Math.max(1, penInkWidth(eph.width) * viewportRef.current.zoom),
         );
       }
     }
@@ -480,13 +373,23 @@ export function BoardPage() {
       );
     }
     // استروکِ قلمِ محلیِ در حالِ کشیدن.
-    const pen = penPointsRef.current;
-    if (pen && pen.length >= 2) {
+    const stroke = penStrokeRef.current;
+    if (stroke) {
       drawTrail(
         ctx,
-        pen.map((p) => toPixel(p[0], p[1])),
-        "#1a1a1a",
-        3,
+        stroke.points.map(([x, y]) => toPixel(x, y)),
+        stroke.pen.color,
+        penInkWidth(stroke.pen.width) * viewportRef.current.zoom,
+      );
+    }
+    // چندضلعیِ در حالِ کشیدن؛ شکل‌های خودِ موتور پیش‌نمایشِ خودشان را دارند.
+    const polygon = polygonRef.current;
+    if (polygon) {
+      drawTrail(
+        ctx,
+        polygon.path.map(([x, y]) => toPixel(x, y)),
+        polygon.color,
+        polygon.width * viewportRef.current.zoom,
       );
     }
   }, [canvasApi]);
@@ -498,20 +401,8 @@ export function BoardPage() {
     redrawOverlayRef.current?.();
   }, [peers, viewport]);
 
-  /**
-   * انتخابِ ابزار (از نوار یا میانبر) — لایه‌ی سیم‌کشی. ابزارهای موتور با
-   * `setActiveTool` (شکل/کانکتور/فریم/متن/پاک‌کن)، استیکی/قلمِ سفارشی با `activate`،
-   * تصویر با انتخابگرِ فایل. ★ P6: نگاشتِ ابزار مختصاتِ بوم را **آینه نمی‌کند** —
-   * فقط ابزار عوض می‌شود. ابزارِ فعال در کانالِ حضور بازتاب می‌یابد (`emitActiveTool`).
-   */
-  const selectTool = useCallback((id: ToolId) => {
-    const engine = canvasApiRef.current;
-    if (!engine) return;
-    // viewer: فقط ناوبری (select/hand)؛ ابزارهای ویرایش بی‌اثر می‌مانند (fail-closed). کامنت اجازه‌ی خودش را دارد.
-    if (id === "comment" ? !canCommentRef.current : readOnlyRef.current && !NAVIGATION.has(id)) {
-      return;
-    }
-
+  /** این دکمه را در نوار روشن می‌کند، ابزارِ قبلی را جمع می‌کند و به همتاها خبر می‌دهد. خودِ موتور را عوض نمی‌کند. */
+  const showTool = useCallback((id: ToolId) => {
     // خروج از لیزر → دنباله را روی همتاها پاک کن (وگرنه آخرین دنباله‌ات آنجا می‌ماند).
     if (activeToolIdRef.current === "laser" && id !== "laser") {
       if (laserIdleRef.current) clearTimeout(laserIdleRef.current);
@@ -523,67 +414,123 @@ export function BoardPage() {
     // ابزارهای سفارشی را خاموش کن مگر خودشان انتخاب شده باشند.
     if (id !== "sticky") stickyToolRef.current?.deactivate();
     if (id !== "pen") drawToolRef.current?.deactivate();
+    if (id !== "shape") polygonToolRef.current?.deactivate();
     setActiveToolId(id);
-
-    switch (id) {
-      case "select":
-        engine.setActiveTool({ type: "selection" });
-        break;
-      case "hand":
-        engine.setActiveTool({ type: "hand" });
-        break;
-      case "text":
-        engine.setActiveTool({ type: "text" });
-        break;
-      case "shape":
-        // واریانتِ فعلی (مستطیل/بیضی/لوزی) — فلای‌اوت عوضش می‌کند.
-        engine.setActiveTool({ type: shapeKindRef.current });
-        break;
-      case "connector":
-        // واریانتِ فعلی (پیکان/خط).
-        engine.setActiveTool({ type: connectorKindRef.current });
-        break;
-      case "frame":
-        engine.setActiveTool({ type: "frame" });
-        break;
-      case "eraser":
-        engine.setActiveTool({ type: "eraser" });
-        break;
-      case "laser":
-        // لیزرِ نیتیوِ موتور، محلی را می‌کشد؛ دنباله برای همتاها در handlePointerUpdate.
-        engine.setActiveTool({ type: "laser" });
-        break;
-      case "sticky":
-        engine.setActiveTool({ type: "selection" });
-        stickyToolRef.current?.activate();
-        break;
-      case "pen":
-        engine.setActiveTool({ type: "selection" });
-        drawToolRef.current?.activate();
-        break;
-      case "image":
-        fileInputRef.current?.click();
-        break;
-      case "comment":
-        // کلیکِ بعدی روی بوم را افکتِ «گذاشتنِ کامنت» می‌گیرد، نه موتور.
-        engine.setActiveTool({ type: "selection" });
-        break;
-    }
     // ابزارِ فعال را به همتاها بگو — M2 از قبل awareness را relay می‌کند (بی‌تغییرِ قرارداد).
     outboundRef.current?.emitActiveTool(id);
   }, []);
+
+  /**
+   * انتخابِ ابزار (از نوار یا میانبر) — لایه‌ی سیم‌کشی. ابزارهای موتور با
+   * `setActiveTool` (شکل/کانکتور/فریم/متن/پاک‌کن)، استیکی/قلمِ سفارشی با `activate`،
+   * تصویر با انتخابگرِ فایل. ★ P6: نگاشتِ ابزار مختصاتِ بوم را **آینه نمی‌کند** —
+   * فقط ابزار عوض می‌شود. ابزارِ فعال در کانالِ حضور بازتاب می‌یابد (`emitActiveTool`).
+   */
+  const selectTool = useCallback(
+    (id: ToolId) => {
+      const engine = canvasApiRef.current;
+      if (!engine) return;
+      // viewer: فقط ناوبری (select/hand)؛ ابزارهای ویرایش بی‌اثر می‌مانند (fail-closed). کامنت اجازه‌ی خودش را دارد.
+      if (id === "comment" ? !canCommentRef.current : readOnlyRef.current && !NAVIGATION.has(id)) {
+        return;
+      }
+
+      showTool(id);
+
+      switch (id) {
+        case "select":
+          engine.setActiveTool({ type: "selection" });
+          break;
+        case "hand":
+          engine.setActiveTool({ type: "hand" });
+          break;
+        case "text":
+          engine.setActiveTool({ type: "text" });
+          break;
+        case "shape":
+          startShape(engine, polygonToolRef.current, shapeKindRef.current);
+          break;
+        case "connector":
+          // واریانتِ فعلی (پیکان/خط).
+          engine.setActiveTool({ type: connectorKindRef.current });
+          break;
+        case "frame":
+          engine.setActiveTool({ type: "frame" });
+          break;
+        case "eraser":
+          engine.setActiveTool({ type: "eraser" });
+          break;
+        case "laser":
+          // لیزرِ نیتیوِ موتور، محلی را می‌کشد؛ دنباله برای همتاها در handlePointerUpdate.
+          engine.setActiveTool({ type: "laser" });
+          break;
+        case "sticky":
+          engine.setActiveTool({ type: "selection" });
+          dropSelection(engine);
+          stickyToolRef.current?.activate();
+          break;
+        case "pen":
+          engine.setActiveTool({ type: "selection" });
+          dropSelection(engine);
+          drawToolRef.current?.activate();
+          break;
+        case "image":
+          // دکمه‌ای لحظه‌ای است؛ بدونِ این ابزارِ قبلی دوباره روشن می‌شد، انگار کلیک نشنیده شده.
+          engine.setActiveTool({ type: "selection" });
+          fileInputRef.current?.click();
+          break;
+        case "comment":
+          // کلیکِ بعدی روی بوم را افکتِ «گذاشتنِ کامنت» می‌گیرد، نه موتور.
+          engine.setActiveTool({ type: "selection" });
+          dropSelection(engine);
+          break;
+      }
+    },
+    [showTool],
+  );
   selectToolRef.current = selectTool;
 
-  // انتخابِ واریانتِ شکل/کانکتور از فلای‌اوت — نوع را نگه می‌دارد (برای دفعه‌ی بعد) و
-  // همان لحظه ابزارِ موتور را عوض می‌کند. رسم/سینک از مسیرِ onChange→flushLocalِ 8.4 می‌رود.
-  const pickShape = useCallback((kind: HbShapeKind) => {
-    setShapeKind(kind);
-    canvasApiRef.current?.setActiveTool({ type: kind });
-  }, []);
-  const pickConnector = useCallback((kind: ConnectorKind) => {
-    setConnectorKind(kind);
-    canvasApiRef.current?.setActiveTool({ type: kind });
-  }, []);
+  // ★ موتور ابزارش را خودش هم عوض می‌کند (مثلاً بعد از یک بار کشیدن)؛ نوار و فلای‌اوتش دنبالش می‌روند.
+  useEffect(
+    () =>
+      canvasApi?.onChange((_elements, state) => {
+        const { type } = state.activeTool;
+        // مثلاً O وقتی مثلث در دست است: از این‌جا به بعد موتور می‌کشد، نه ما.
+        if (type !== "selection" && polygonToolRef.current?.isActive()) {
+          polygonToolRef.current.deactivate();
+        }
+        const polygonInHand = polygonToolRef.current?.isActive();
+        const id = toolShownFor(activeToolIdRef.current, type, polygonInHand);
+        if (id !== activeToolIdRef.current) showTool(id);
+        const shape = shapeInHand(state);
+        if (shape) setShapeKind(shape);
+        // «گوشه‌تیز» فقط مالِ مستطیلی است که در دست است، وگرنه پیکان و لوزیِ بعدی هم تیز می‌شدند.
+        if (state.currentItemRoundness === "sharp" && type !== "rectangle") {
+          setCorners(canvasApi, "round");
+        }
+        const connector = CONNECTOR_VARIANTS.find(({ kind }) => kind === type);
+        if (connector) setConnectorKind(connector.kind);
+      }),
+    [canvasApi, showTool],
+  );
+
+  // انتخابِ نوع از کنارِ نوار. شکل‌ها و خط‌ها یک انتخابگر دارند، پس خودِ ابزار هم ممکن است عوض شود، نه فقط نوعش.
+  const pickShape = useCallback(
+    (kind: ShapeKind) => {
+      setShapeKind(kind);
+      shapeKindRef.current = kind;
+      selectTool("shape");
+    },
+    [selectTool],
+  );
+  const pickConnector = useCallback(
+    (kind: ConnectorKind) => {
+      setConnectorKind(kind);
+      connectorKindRef.current = kind;
+      selectTool("connector");
+    },
+    [selectTool],
+  );
 
   // انتخابِ فایلِ تصویر از نوار → درج (آپلود از راهِ storageِ واقعی، فاز ۱۱٫۲)، سپس برگشت به
   // ابزارِ انتخاب. adapter حالا `assets` دارد، پس `requestAssetUpload` واقعاً presign→POST→commit
@@ -651,16 +598,13 @@ export function BoardPage() {
   }, []);
 
   // ── منوی سه‌نقطه ────────────────────────────────────────────────────────
-  // شبکه/چسبیدن روی `appState`ِ موتور اند — **محلی** (با همتاها هم‌گام نمی‌شوند) و با
-  // `captureUpdate:"NEVER"` تا ورودیِ undo نسازند. مرجعِ حقیقت خودِ getAppState است.
+  // هر سه **محلی**‌اند (با همتاها هم‌گام نمی‌شوند). شبکه مالِ خودمان است و روی همین دستگاه یادش می‌مانَد.
   const toggleGrid = useCallback(() => {
-    const engine = canvasApiRef.current;
-    if (!engine) return;
-    const next = !engine.getAppState().gridModeEnabled;
-    engine.updateScene({ appState: { gridModeEnabled: next }, captureUpdate: "NEVER" });
-    setShowGrid(next);
-  }, []);
+    rememberGrid(!showGrid);
+    setShowGrid(!showGrid);
+  }, [showGrid]);
 
+  // چسبیدن روی `appState`ِ موتور است، با `captureUpdate:"NEVER"` تا ورودیِ undo نسازد. مرجعِ حقیقت خودِ getAppState است.
   const toggleSnap = useCallback(() => {
     const engine = canvasApiRef.current;
     if (!engine) return;
@@ -686,11 +630,10 @@ export function BoardPage() {
       selectedIds: elements.filter((element) => selected[element.id]).map(({ id }) => id),
       frames: elements
         .filter((element) => getKind(element) === "frame")
-        // نبودِ نام ⇒ همان برچسبی که خودِ بوم نشان می‌دهد.
-        .map((frame) => ({
-          id: frame.id,
-          name: (frame as { name?: string | null }).name ?? "Frame",
-        })),
+        .map((frame) => {
+          const name = (frame as { name?: string | null }).name ?? HB_FRAME_DEFAULTS.name;
+          return { id: frame.id, name: name === HB_FRAME_DEFAULTS.name ? null : name };
+        }),
     });
   }, []);
 
@@ -768,12 +711,11 @@ export function BoardPage() {
   }, [board.data?.title, boardId, trashBoard, navigate]);
 
   // نما را از `onScrollChange` نگه می‌داریم (مقدارِ اولیه از getAppState، بعد زنده)؛ و
-  // تنظیم‌های نمایشِ منو (شبکه/چسبیدن) را همان‌جا با حالتِ واقعیِ موتور هم‌تراز می‌کنیم.
+  // تنظیمِ «چسبیدن»ِ منو را همان‌جا با حالتِ واقعیِ موتور هم‌تراز می‌کنیم.
   useEffect(() => {
     if (!canvasApi) return;
     const initial = canvasApi.getAppState();
     setViewport({ scrollX: initial.scrollX, scrollY: initial.scrollY, zoom: initial.zoom.value });
-    setShowGrid(initial.gridModeEnabled);
     setSnapEnabled(initial.objectsSnapModeEnabled);
     return canvasApi.onScrollChange((scrollX, scrollY, zoom) =>
       setViewport({ scrollX, scrollY, zoom: zoom.value }),
@@ -781,36 +723,35 @@ export function BoardPage() {
   }, [canvasApi]);
 
   // میانبرهای صفحه‌کلید — از همان جدولِ نوار ابزار (`toolForShortcut`، یک منبع).
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      // هنگام تایپ داخل استیکی/فیلد، میانبرها نباید بپرند وسط.
-      if (target && ["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName)) return;
-      // Ctrl/Cmd/Alt دستِ موتور و UndoManager است (Ctrl+Z، ADR-035) — دست نزن.
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // پنجره‌ی باز (پیش‌نمایشِ نسخه) بومِ خودش را دارد؛ کلیدهایش مالِ بوردِ زنده نیست.
-      if (document.querySelector("dialog[open]") !== null) return;
-      // Tab هنگام فعال‌بودنِ استیکی → استیکیِ بعدی در امتداد آخری (رفتارِ استیکیِ M1).
-      if (event.key === "Tab" && stickyToolRef.current?.isActive()) {
-        event.preventDefault();
-        stickyToolRef.current.createNext();
-        flushLocalRef.current?.(); // نوشتنِ برنامه‌ای onChange نمی‌دهد — دستی flush
-        return;
-      }
-      const toolId = toolForShortcut(event.key);
-      if (toolId) {
-        event.preventDefault();
-        selectToolRef.current?.(toolId);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useEffect(
+    () =>
+      bindBoardKeys((event, tool) => {
+        // Tab هنگام فعال‌بودنِ استیکی → استیکیِ بعدی در امتداد آخری (رفتارِ استیکیِ M1).
+        if (event.key === "Tab" && stickyToolRef.current?.isActive()) {
+          stickyToolRef.current.createNext();
+          flushLocalRef.current?.(); // نوشتنِ برنامه‌ای onChange نمی‌دهد — دستی flush
+          return true;
+        }
+        const state = canvasApiRef.current?.getAppState();
+        if (!tool || !state) return false;
+        // وسطِ کشیدن ابزار عوض نمی‌شود؛ خودِ موتور هم در همین سه حالت کلید را نادیده می‌گیرد.
+        if (state.newElement || state.selectionElement || state.selectedElementsAreBeingDragged) {
+          return false;
+        }
+        // O و D و A مالِ موتورند (بیضی، لوزی، پیکان)، پس R همیشه مستطیل است نه آخرین نوع.
+        if (tool === "shape") shapeKindRef.current = "rectangle";
+        selectToolRef.current?.(tool);
+        return true;
+      }),
+    [],
+  );
 
   useEffect(() => {
     // ★ الگوی StrictMode-safe (ADR-032/ADR-028): api از onReady در **state** است و
     //   همه‌ی اشتراک‌ها اینجا در `useEffect([api])` با cleanup بسته می‌شوند.
-    if (!canvasApi || !user) return;
+    // `refused`: صفحه جایش را به «در دسترس نیست» داده، ولی `canvasApi` هنوز همان قبلی است؛ بدونِ این شرط اتصال پشتِ آن می‌مانْد و مدام توکن
+    // می‌خواست.
+    if (!canvasApi || !user || refused) return;
 
     // ★ §۲ handoff (ADR-047): پیام‌های پروتکلِ **کلاینت** در `canvas-sync` می‌مانند؛
     //   اپ فقط **نمایششان** می‌دهد. `error.message` از قبل فارسیِ آماده است.
@@ -834,11 +775,8 @@ export function BoardPage() {
         try {
           return (await api.boards.rtToken(boardId)).token;
         } catch (error) {
-          // دسترسی را برداشته‌اند یا بورد حذف شده. سوکتِ باز خودش بسته نمی‌شود (ADR-038)، پس از خودِ بورد دوباره می‌پرسیم و جوابِ رد این
-          // صفحه را با اتصالش می‌بندد. قطعیِ گذرای شبکه این‌جا نمی‌رسد و کسی را بیرون نمی‌اندازد.
-          if (error instanceof SdkError && (error.status === 403 || error.status === 404)) {
-            void queryClient.invalidateQueries({ queryKey: ["board", boardId] });
-          }
+          // شاید دسترسی را برداشته‌اند یا بورد حذف شده.
+          recheck(error);
           throw error;
         }
       },
@@ -998,6 +936,7 @@ export function BoardPage() {
     };
 
     let unbindUndo: (() => void) | undefined;
+    let unwatchUndo: (() => void) | undefined;
 
     void adapter
       .connect(wrappedBinding)
@@ -1012,6 +951,7 @@ export function BoardPage() {
           unbindUndo = bindUndoShortcuts(paneRef.current, undoScope);
         }
         undoScopeRef.current = undoScope;
+        if (undoScope) unwatchUndo = watchUndo(doc, undoScope, setUndoState);
 
         setRestoreBridge({
           changesTo: (version) => restoreChanges(readDocument(doc), version),
@@ -1064,11 +1004,28 @@ export function BoardPage() {
           api: canvasApi,
           outbound: drawOutbound,
           authorId: user.id,
-          onLocalStroke: (points) => {
-            penPointsRef.current = points;
+          getPen: () => penRef.current,
+          onLocalStroke: (points, strokePen) => {
+            penStrokeRef.current = points && { points, pen: strokePen };
             redrawOverlayRef.current?.();
           },
           onCommitted: () => flushLocal(),
+        });
+
+        polygonToolRef.current = createPolygonTool({
+          api: canvasApi,
+          authorId: user.id,
+          // ابزار فقط با یکی از همین‌ها روشن می‌شود (`startShape`).
+          getPolygon: () => shapeKindRef.current as HbPolygonKind,
+          onPreview: (preview) => {
+            polygonRef.current = preview;
+            redrawOverlayRef.current?.();
+          },
+          onCreated: () => {
+            flushLocal();
+            // مثلِ شکلِ خودِ موتور: بعد از یکی، «انتخاب».
+            showTool("select");
+          },
         });
 
         // ابزارِ اولیه‌ی حضور را اعلام کن (از ref، تا افکت به activeTool وابسته نشود).
@@ -1088,6 +1045,7 @@ export function BoardPage() {
       pane?.removeEventListener("pointerdown", onCanvasTouched, { capture: true });
       pane?.removeEventListener("wheel", onCanvasTouched, { capture: true });
       unbindUndo?.();
+      unwatchUndo?.();
       undoScopeRef.current = null;
       // ابزارها listenerِ document دارند؛ باید نابود شوند (StrictMode: دو نمونه نماند).
       stickyToolRef.current?.destroy();
@@ -1096,6 +1054,8 @@ export function BoardPage() {
       imageToolRef.current = null;
       drawToolRef.current?.destroy();
       drawToolRef.current = null;
+      polygonToolRef.current?.destroy();
+      polygonToolRef.current = null;
       flushLocalRef.current = null;
       showNoticeRef.current = null;
       setRestoreBridge(null);
@@ -1104,7 +1064,22 @@ export function BoardPage() {
       setPeers([]); // مکان‌نمای همتاها با قطع پاک شود
       // ⚠️ localStore بسته نمی‌شود — چرخه‌ی عمرش مالِ صفحه است، نه اتصال (StrictMode).
     };
-  }, [canvasApi, user, boardId, fitToScreen, queryClient, sceneSignal]);
+  }, [canvasApi, user, refused, recheck, boardId, fitToScreen, queryClient, sceneSignal, showTool]);
+
+  // تصویرِ کارتِ این بورد در صفحه‌ی اول. ⚠️ `useLayoutEffect`: پایانش پیش از برچیده‌شدنِ موتور اجرا می‌شود؛ پایانِ `useEffect` بعد از آن
+  // است و صحنه را خالی می‌دید.
+  useLayoutEffect(() => {
+    if (!canvasApi || !user || refused) return;
+    return watchBoardPreview({
+      subscribe: sceneSignal.subscribe,
+      read: () => ({ elements: canvasApi.getSceneElements(), files: canvasApi.getFiles() }),
+      render: renderBoardPreview,
+      save: (image) =>
+        void saveBoardPreview(user.id, boardId, image).then(() =>
+          queryClient.invalidateQueries({ queryKey: boardPreviewKey(user.id, boardId) }),
+        ),
+    });
+  }, [canvasApi, user, refused, boardId, queryClient, sceneSignal]);
 
   if (board.isError) {
     return (
@@ -1133,11 +1108,14 @@ export function BoardPage() {
         ref={paneRef}
         tabIndex={-1}
       >
+        {/* تا بوم آماده نشده زمینه‌ی خودِ صفحه می‌مانَد، چون متنِ «در حال آماده‌سازی» برای همان رنگ است. */}
+        {canvasApi && <BoardGrid viewport={viewport} shown={showGrid} />}
         <HamboomCanvas
           onReady={setCanvasApi}
           viewModeEnabled={readOnly}
           onPointerUpdate={handlePointerUpdate}
           hideNativeUI
+          transparent
         />
         {/* روکشِ استروکِ قلمِ محلی — pointer-events:none، پس کلیک به بوم می‌رسد. */}
         <canvas ref={overlayRef} className="board-draw-overlay" />
@@ -1154,6 +1132,21 @@ export function BoardPage() {
             project={projectPeer}
             paneSize={() => paneRef.current?.getBoundingClientRect() ?? { width: 0, height: 0 }}
             onOpen={openThread}
+          />
+        )}
+        {/* نوارِ رنگ و متنِ چیزِ انتخاب‌شده، و منوی راست‌کلیک (برای بیننده هم: کپی). */}
+        {canvasApi && paneRef.current && (
+          <SelectionLayer
+            api={canvasApi}
+            pane={paneRef.current}
+            scene={sceneSignal}
+            project={projectPeer}
+            insets={CONTROL_INSETS}
+            selecting={activeToolId === "select"}
+            readOnly={readOnly}
+            onEdited={() => flushLocalRef.current?.()}
+            onFit={fitToScreen}
+            onNotice={(message) => showNoticeRef.current?.(message, "info")}
           />
         )}
         {/* کنترلِ بزرگ‌نمایی — جای فوترِ نیتیوِ پنهان‌شده (برای viewer هم، ناوبری است). */}
@@ -1250,7 +1243,6 @@ export function BoardPage() {
                 onRedo={doRedo}
                 onRename={startRename}
                 onDelete={deleteBoard}
-                onShare={() => setShareOpen(true)}
                 onExport={openExport}
                 onHistory={openHistory}
                 onClose={() => setMenuOpen(false)}
@@ -1261,14 +1253,6 @@ export function BoardPage() {
                 {...exportSource}
                 onExport={(request) => downloadBoard(canvasApi, request, board.data?.title ?? "")}
                 onClose={() => setExportSource(null)}
-              />
-            )}
-            {shareOpen && isOwner && user && board.data && (
-              <SharePanel
-                boardId={boardId}
-                teamId={board.data.teamId}
-                userId={user.id}
-                onClose={() => setShareOpen(false)}
               />
             )}
             {historyOpen && canEditBoard && (
@@ -1291,25 +1275,30 @@ export function BoardPage() {
             {notice.message}
           </div>
         )}
-        {/* ابزارِ فعالِ همتاها (گام ۹٫۱) — بالا-انتها (inline-end)، جدا از نوارِ inline-start. */}
-        {peers.length > 0 && (
-          <div className="board-peers" aria-label="همکاران">
-            {peers.map((peer) => {
-              const label = peerToolLabel(peer.activeTool);
-              return (
-                <span key={peer.clientId} className="board-peer">
-                  <span
-                    className="board-peer__dot"
-                    style={{ background: peer.user.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="board-peer__name">{peer.user.displayName}</span>
-                  {label !== null && <span className="board-peer__tool">{label}</span>}
-                </span>
-              );
-            })}
-          </div>
-        )}
+        {/* گوشه‌ی بالا-انتها، روبه‌روی خوشه‌ی کنترل: همکارانِ حاضر با ابزارِ فعالشان (گام ۹٫۱)، و اشتراک‌گذاری. */}
+        <div className="board-corner">
+          {peers.length > 0 && (
+            <div className="board-peers" aria-label="همکاران">
+              {peers.map((peer) => {
+                const label = peerToolLabel(peer.activeTool);
+                return (
+                  <span key={peer.clientId} className="board-peer">
+                    <span
+                      className="board-peer__dot"
+                      style={{ background: peer.user.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="board-peer__name">{peer.user.displayName}</span>
+                    {label !== null && <span className="board-peer__tool">{label}</span>}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          {isOwner && user && board.data && (
+            <ShareButton boardId={boardId} teamId={board.data.teamId} userId={user.id} />
+          )}
+        </div>
         {/* کامنت‌گذار نوارِ ویرایش ندارد؛ تنها ابزارش همین یکی است. */}
         {readOnly && canComment && (
           <button
@@ -1331,39 +1320,24 @@ export function BoardPage() {
         {/* نوار ابزارِ عمودی — فقط برای ویرایشگر (viewer پوسته‌ی view-mode دارد). */}
         {!readOnly && (
           <>
-            <Toolbar orientation="vertical" activeTool={activeToolId} onSelectTool={selectTool} />
-            {activeToolId === "sticky" && (
-              <div className="board-palette" role="group" aria-label="رنگِ استیکی">
-                {HB_STICKY_PALETTE.map((swatch) => (
-                  <button
-                    key={swatch.key}
-                    type="button"
-                    className={`board-swatch${palette === swatch.key ? " is-selected" : ""}`}
-                    style={{ background: swatch.bg, borderColor: swatch.accent }}
-                    title={swatch.nameFa}
-                    aria-label={swatch.nameFa}
-                    aria-pressed={palette === swatch.key}
-                    onClick={() => setPalette(swatch.key)}
-                  />
-                ))}
-              </div>
-            )}
-            {activeToolId === "shape" && (
-              <VariantFlyout
-                label="نوعِ شکل"
-                variants={SHAPE_VARIANTS}
-                current={shapeKind}
-                onPick={pickShape}
-              />
-            )}
-            {activeToolId === "connector" && (
-              <VariantFlyout
-                label="نوعِ کانکتور"
-                variants={CONNECTOR_VARIANTS}
-                current={connectorKind}
-                onPick={pickConnector}
-              />
-            )}
+            <Toolbar
+              orientation="vertical"
+              activeTool={activeToolId}
+              onSelectTool={selectTool}
+              history={{ ...undoState, onUndo: doUndo, onRedo: doRedo }}
+              flyout={toolFlyout({
+                activeTool: activeToolId,
+                stickyColor: palette,
+                shapeKind,
+                connectorKind,
+                pen,
+                onPickSticky: setPalette,
+                onPickShape: pickShape,
+                onPickConnector: pickConnector,
+                onPickPen: setPen,
+                onSelectTool: selectTool,
+              })}
+            />
             <input
               ref={fileInputRef}
               type="file"

@@ -8,7 +8,8 @@ import { useEscape } from "./use-escape.ts";
 export interface ExportPanelProps {
   isEmpty: boolean;
   selectedIds: readonly string[];
-  frames: readonly { id: string; name: string }[];
+  /** `name: null` یعنی کاربر نامی رویش نگذاشته. */
+  frames: readonly { id: string; name: string | null }[];
   /** فایل را می‌سازد و دانلود می‌کند؛ مقدارش هشداری است که باید دیده شود. */
   onExport: (request: ExportRequest) => Promise<string | null>;
   onClose: () => void;
@@ -98,7 +99,9 @@ export function ExportPanel({ isEmpty, selectedIds, frames, onExport, onClose }:
               >{`انتخاب‌شده‌ها (${formatNumber(selectedIds.length)})`}</option>
             )}
             {frames.map((frame) => (
-              <option key={frame.id} value={frame.id}>{`فریم: ${frame.name}`}</option>
+              <option key={frame.id} value={frame.id}>
+                {frame.name === null ? "فریم" : `فریم: ${frame.name}`}
+              </option>
             ))}
           </select>
         </label>

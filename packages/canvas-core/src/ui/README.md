@@ -2,7 +2,7 @@
 
 رابط کاربری اطراف بوم — نوار ابزار، پنل‌ها، منوها، نشانگرها. همه RTL و فارسی.
 
-**اینجا می‌آید:** `Toolbar.tsx`, `StylePanel.tsx`, `ContextMenu.tsx`,
+**اینجا می‌آید:** `Toolbar.tsx`, `VerticalToolbar.tsx`, `StylePanel.tsx`, `ContextMenu.tsx`,
 `ZoomControls.tsx`, `MiniMap.tsx`, `PresenceBar.tsx`, `StatusBar.tsx`.
 
 **قاعده‌ی ADR-016:** فقط logical properties — `margin-inline-start` نه `margin-left`،

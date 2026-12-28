@@ -3,6 +3,8 @@ export type { StylePanelProps } from "./StylePanel";
 
 export { Toolbar } from "./Toolbar";
 export type { ToolbarProps } from "./Toolbar";
+export type { ToolbarHistory } from "./VerticalToolbar";
+export { toolIcon } from "./toolbar-icons";
 export { StatusBar } from "./StatusBar";
 export type { StatusBarProps } from "./StatusBar";
 export { ContextMenu } from "./ContextMenu";

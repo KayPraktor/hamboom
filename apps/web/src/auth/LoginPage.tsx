@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import { api } from "../api/client.ts";
 import { errorMessage } from "../api/error-message.ts";
+import { OfflineNotice } from "./OfflineNotice.tsx";
 import "./return-to.ts";
 import { useSession } from "./session-context.ts";
 import { SuspendedNotice } from "./SuspendedNotice.tsx";
@@ -72,6 +73,8 @@ export function LoginPage() {
   }
   // ★ M6 ۵٫۲: معلق ⇒ کارت، نه فرمِ ورود (OTPِ بی‌صدا «کد فرستاده شد» می‌گوید و هرگز نمی‌آید).
   if (status === "suspended") return <SuspendedNotice />;
+  // شاید همین حالا وارد باشد؛ و بی‌اتصال، کدِ پیامکی هم فرستاده نمی‌شود.
+  if (status === "offline") return <OfflineNotice />;
 
   return (
     <div className="card auth-card">

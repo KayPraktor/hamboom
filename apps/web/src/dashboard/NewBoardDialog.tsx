@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 
 import { errorMessage } from "../api/error-message.ts";
-import { useSession } from "../auth/session-context.ts";
-import { useCreateBoard, useTemplates } from "./boards-queries.ts";
-import { templateThumbnail } from "./template-thumbnails.ts";
+import { BoardChoices, TeamSelect } from "./BoardChoices.tsx";
+import { useNewBoard } from "./use-new-board.ts";
 
 /**
  * «بوردِ جدید» — بوردِ خالی یا یکی از قالب‌های آماده (M7 گامِ ۴٫۶).
@@ -12,30 +11,24 @@ import { templateThumbnail } from "./template-thumbnails.ts";
  * همچنان ساختنی است؛ قالب امکانِ اضافه است، نه شرطِ ساختن.
  */
 export function NewBoardDialog({
+  initialTeamId,
   onClose,
   onCreated,
 }: {
+  /** فضایی که پیش از باز شدنِ گالری انتخاب شده بود. */
+  initialTeamId?: string;
   onClose: () => void;
   onCreated: (boardId: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const templates = useTemplates();
-  const create = useCreateBoard();
-  const { teams } = useSession();
-  const [teamId, setTeamId] = useState("");
+  const newBoard = useNewBoard(onCreated, initialTeamId);
+  const { templates, create } = newBoard;
+  const failure = create.error ?? templates.error;
 
   useEffect(() => {
     const dialog = ref.current;
     if (dialog !== null && !dialog.open) dialog.showModal();
   }, []);
-
-  const start = (templateId?: string) => {
-    create.mutate(
-      { ...(templateId && { templateId }), ...(teamId && { teamId }) },
-      { onSuccess: (board) => onCreated(board.id) },
-    );
-  };
-  const failure = create.error ?? templates.error;
 
   return (
     <dialog
@@ -76,44 +69,9 @@ export function NewBoardDialog({
           </button>
         )}
 
-        {teams.length > 1 && (
-          <label className="new-board__team">
-            فضای بورد
-            <select
-              className="input input--sm select"
-              value={teamId || teams[0]!.id}
-              onChange={(e) => setTeamId(e.target.value)}
-            >
-              {teams.map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <TeamSelect newBoard={newBoard} />
 
-        <ul className="template-grid">
-          <Choice
-            title="بوردِ خالی"
-            description="از صفر شروع کنید."
-            disabled={create.isPending}
-            onChoose={() => start()}
-          >
-            <span className="template-card__blank">+</span>
-          </Choice>
-          {templates.data?.map((t) => (
-            <Choice
-              key={t.id}
-              title={t.title}
-              description={t.description}
-              disabled={create.isPending}
-              onChoose={() => start(t.id)}
-            >
-              <Thumbnail slug={t.slug} />
-            </Choice>
-          ))}
-        </ul>
+        <BoardChoices newBoard={newBoard} className="template-grid" described />
         {templates.isPending && <p className="new-board__hint">در حال گرفتنِ قالب‌ها…</p>}
         {create.isPending && (
           <p className="new-board__hint" role="status">
@@ -123,35 +81,4 @@ export function NewBoardDialog({
       </div>
     </dialog>
   );
-}
-
-function Choice({
-  title,
-  description,
-  disabled,
-  onChoose,
-  children,
-}: {
-  title: string;
-  description: string;
-  disabled: boolean;
-  onChoose: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <li>
-      <button type="button" className="template-card" disabled={disabled} onClick={onChoose}>
-        <span className="template-card__image" aria-hidden="true">
-          {children}
-        </span>
-        <span className="template-card__title">{title}</span>
-        <span className="template-card__text">{description}</span>
-      </button>
-    </li>
-  );
-}
-
-function Thumbnail({ slug }: { slug: string }) {
-  const src = templateThumbnail(slug);
-  return src === undefined ? null : <img src={src} alt="" loading="lazy" decoding="async" />;
 }

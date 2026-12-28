@@ -48,6 +48,9 @@ const UNIQUE_VIOLATION = "23505";
 const MAX_BATCH_ROWS = 256;
 const MAX_BATCH_BYTES = 4 * 1024 * 1024;
 
+/** زمانِ آخرین کارِ هر بورد حداکثر هر این‌قدر یک بار نوشته می‌شود؛ پایین («زمانِ آخرین کار»). */
+export const ACTIVITY_WINDOW_MS = 5_000;
+
 /**
  * خطایی که از **خودِ یک ردیف** می‌آید (کلاس‌های ۲۲ و ۲۳ِ SQLSTATE: داده‌ی نامعتبر، نقضِ قید)، نه از
  * قطع‌شدنِ دیتابیس. فقط این‌ها ارزشِ «ردیف به ردیف دوباره بنویس» را دارند.
@@ -170,6 +173,31 @@ export function createPostgresUpdateLog({
     }
   }
 
+  /**
+   * ★ **زمانِ آخرین کار** (`boards.last_activity_at`) — ترتیبِ بوردها در صفحه‌ی اول. تا امروز هیچ‌کس بعد از ساختِ
+   * بورد عوضش نمی‌کرد، پس آن ترتیب در عمل «تازه‌ساخته‌ها اول» بود.
+   *
+   * ⚠️ **دستورِ جدا و بعد از commit، نه داخلِ همان `INSERT`:** ردیفِ بورد را api هم عوض می‌کند (نام، دسترسی، سطل) و
+   *    قفلش می‌توانست «ذخیره شد» را نگه دارد یا بیندازد. ستونی که لازمِ دوام نیست، نباید بتواند دوام را بشکند
+   *    (همان درسِ `auditableUserId`). بدترین حالتِ شکستش یک جای اشتباه در فهرست است، تا تغییرِ بعدی.
+   * ⚠️ **و حداکثر هر `ACTIVITY_WINDOW_MS` یک بار:** این ستون ایندکس دارد، پس هر نوشتنش همه‌ی ایندکس‌های `boards` را
+   *    هم می‌نویسد؛ برای هر حرکتِ قلم گران است و برای مرتب‌کردنِ یک فهرست بی‌فایده.
+   */
+  const recentlyActive = new Set<string>();
+
+  /** هرگز پرت نمی‌کند، حتی هم‌زمان: از وسطِ جواب‌دادن به یک دسته صدا زده می‌شود. */
+  async function noteActivity(boardId: string): Promise<void> {
+    if (recentlyActive.has(boardId)) return;
+    recentlyActive.add(boardId);
+    // `unref`: این تایمر نباید خاموشیِ سرور را معطل کند.
+    setTimeout(() => recentlyActive.delete(boardId), ACTIVITY_WINDOW_MS).unref();
+    try {
+      await pool.query("UPDATE boards SET last_activity_at = now() WHERE id = $1", [boardId]);
+    } catch (cause) {
+      logger.warn("زمانِ آخرین کارِ بورد نوشته نشد", { boardId, error: String(cause) });
+    }
+  }
+
   /** خودِ نوشتن — یک دستور برای کلِ دسته، ردیف‌ها به ترتیبِ رسیدن. */
   async function insert(boardId: string, batch: QueuedAppend[]): Promise<AppendedUpdate[]> {
     const params: unknown[] = [boardId];
@@ -221,7 +249,16 @@ export function createPostgresUpdateLog({
         logger.warn("‏sub توکن uuid نیست؛ origin_user_id خالی ثبت می‌شود", { boardId });
       }
       return new Promise((resolve, reject) => {
-        const item: QueuedAppend = { bytes: Buffer.from(payload), user, resolve, reject };
+        const item: QueuedAppend = {
+          bytes: Buffer.from(payload),
+          user,
+          resolve: (appended) => {
+            resolve(appended);
+            // `null` یعنی خودِ سرور نوشته (جبرانِ صاحبِ تازه)، و آن کارِ کسی نیست.
+            if (originUserId !== null) void noteActivity(boardId);
+          },
+          reject,
+        };
         const queue = waiting.get(boardId);
         if (queue) queue.push(item);
         else void drain(boardId, item);

@@ -85,11 +85,15 @@ export function createUndoScope(doc: Y.Doc, options: UndoScopeOptions = {}): Und
 /** کلیدهایی که به undo/redo نگاشته می‌شوند. */
 function shortcutOf(event: KeyboardEvent): "undo" | "redo" | null {
   if (!(event.ctrlKey || event.metaKey)) return null;
-  const key = event.key.toLowerCase();
-  if (key === "z") return event.shiftKey ? "redo" : "undo";
-  if (key === "y") return "redo";
+  // با صفحه‌کلیدِ فارسی `key` حرفِ فارسی است و فقط `code` می‌گوید کدام دکمه بود. برای حرفِ لاتین خودِ حرف معتبر است (QWERTZ).
+  const key = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code;
+  if (key === "z" || key === "KeyZ") return event.shiftKey ? "redo" : "undo";
+  if (key === "y" || key === "KeyY") return "redo";
   return null;
 }
+
+/** جایی که کاربر متن می‌نویسد؛ radio و checkbox متن ندارند. */
+const TEXT_FIELD = "textarea, input:not([type=radio]):not([type=checkbox])";
 
 /**
  * ★★ گرفتنِ `Ctrl+Z` **قبل از موتور** و سپردنش به `UndoManager`.
@@ -103,6 +107,9 @@ function shortcutOf(event: KeyboardEvent): "undo" | "redo" | null {
  * ★ در فازِ **capture** روی یک نیای کانتینر بسته می‌شود، پس قبل از listenerهای
  * خودِ موتور اجرا می‌شود؛ بعد `stopPropagation` جلوی رسیدنش را می‌گیرد.
  *
+ * ★ **هنگامِ تایپ کنار می‌رود** تا مرورگر خودِ متن را برگرداند (موتور هم آن‌جا کلید را نادیده می‌گیرد). بدونش یک `Ctrl+Z` نوشته‌ی
+ * نیمه‌کاره را وسطِ نوشتن از بورد برمی‌داشت.
+ *
  * ⚠️ **این تابع مالِ اپ است، نه binder.** `apps/web` (M3) تصمیم می‌گیرد کجا و
  * روی کدام عنصر ببنددش. اینجا صادر می‌شود تا دمو و تستِ E2E همان مسیرِ واقعی را
  * بیازمایند، نه یک میان‌بُر.
@@ -110,7 +117,7 @@ function shortcutOf(event: KeyboardEvent): "undo" | "redo" | null {
 export function bindUndoShortcuts(target: HTMLElement, scope: UndoScope): () => void {
   const onKeyDown = (event: KeyboardEvent): void => {
     const action = shortcutOf(event);
-    if (!action) return;
+    if (!action || (event.target as Element).matches(TEXT_FIELD)) return;
     event.preventDefault();
     event.stopPropagation();
     if (action === "undo") scope.undo();

@@ -70,7 +70,7 @@ import type {
   UserPublic,
 } from "@hamboom/shared-types";
 
-import { SdkError } from "./errors.ts";
+import { isServerAnswer, SdkError } from "./errors.ts";
 
 /**
  * کلاینتِ typedِ REST — گام ۶. typeها همه از `@hamboom/shared-types` (بدونِ تعریفِ موازی)؛ فقط
@@ -88,7 +88,8 @@ export interface ClientOptions {
   /** تزریق‌پذیر برای تست/محیط (پیش‌فرض: `fetch`ِ سراسری). */
   fetch?: FetchLike;
   /**
-   * وقتی refresh هم شکست خورد (نشست واقعاً تمام شد) — کلاینت باید به صفحه‌ی ورود برود.
+   * وقتی سرور refresh را هم رد کرد (نشست واقعاً تمام شد) — کلاینت باید به صفحه‌ی ورود برود.
+   * ★ قطعیِ شبکه و خطای خودِ سرور این را صدا **نمی‌زند**؛ همان درخواست خطای قطعی را می‌دهد (`isServerAnswer`).
    * ★ M6 ۵٫۲: `reason.code` کدِ خطای آخرین refresh است اگر سرور یکی داده باشد — `USER_SUSPENDED` یعنی
    * «حساب معلق است»، که رابط باید از «نشست تمام شد» تفکیک کند (ADR-066 §۴). افزودنی و اختیاری.
    */
@@ -200,38 +201,39 @@ export function createClient(options: ClientOptions) {
     });
   }
 
-  // ★ کدِ خطای آخرین refreshِ ناموفق — برای `onSessionEnded(reason)`؛ `null` = بدونِ بدنه/شبکه.
+  // ★ کدِ خطای آخرین refreshِ ردشده — برای `onSessionEnded(reason)`.
   let lastRefreshError: { code: string } | null = null;
 
+  /** `true` توکنِ تازه · `false` سرور گفت نشست تمام است · **خطا** یعنی جوابی نیامد و نشست شاید هنوز زنده است. */
   async function doRefresh(): Promise<boolean> {
     lastRefreshError = null;
     try {
-      const res = await raw("POST", "/auth/refresh", { noAuth: true });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
-        if (typeof body?.error?.code === "string") lastRefreshError = { code: body.error.code };
-        return false;
-      }
-      const data = (await res.json()) as { accessToken?: unknown };
-      if (typeof data.accessToken === "string") {
-        accessToken = data.accessToken;
-        return true;
-      }
-      return false;
-    } catch {
+      const body = await parse<{ accessToken?: unknown } | undefined>(
+        await raw("POST", "/auth/refresh", { noAuth: true }),
+      );
+      if (typeof body?.accessToken !== "string") throw new TypeError("پاسخِ refresh توکن نداشت.");
+      accessToken = body.accessToken;
+      return true;
+    } catch (error) {
+      if (!isServerAnswer(error)) throw error;
+      lastRefreshError = { code: error.code };
       return false;
     }
+  }
+
+  /** ⚠️ هرگز دو تا با هم: کوکی یک‌بارمصرف است و سرور دومی را دزدی می‌شمارد (ADR-011). */
+  function refreshOnce(): Promise<boolean> {
+    refreshing ??= doRefresh().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
   }
 
   /** یک درخواست + (در صورتِ ۴۰۱) یک refresh و retry. `Response`ِ خام را می‌دهد (برای باینری/redirect). */
   async function rawAuthed(method: string, path: string, opts: Opts): Promise<Response> {
     let res = await raw(method, path, opts);
     if (res.status === 401 && opts.noAuth !== true) {
-      refreshing ??= doRefresh().finally(() => {
-        refreshing = null;
-      });
-      const ok = await refreshing;
-      if (ok) res = await raw(method, path, opts);
+      if (await refreshOnce()) res = await raw(method, path, opts);
       else options.onSessionEnded?.(lastRefreshError ?? undefined);
     }
     return res;
@@ -290,13 +292,13 @@ export function createClient(options: ClientOptions) {
        */
       async logout(): Promise<void> {
         // پاسخِ refreshِ در راه وگرنه توکن را بعد از خروج برمی‌گردانَد.
-        await refreshing;
+        await refreshing?.catch(() => undefined);
         await request("POST", "/auth/logout", { noAuth: true });
         accessToken = null;
       },
-      /** refreshِ دستی؛ `false` یعنی نشست تمام شده. */
+      /** refreshِ دستی؛ `false` یعنی نشست تمام شده. اگر جوابی نیامد **خطا می‌دهد**: نشست شاید هنوز زنده است. */
       async refresh(): Promise<boolean> {
-        const ok = await doRefresh();
+        const ok = await refreshOnce();
         if (!ok) options.onSessionEnded?.(lastRefreshError ?? undefined);
         return ok;
       },

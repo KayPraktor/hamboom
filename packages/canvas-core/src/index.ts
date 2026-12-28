@@ -52,7 +52,14 @@ export { viewportCoordsToSceneCoords } from "./engine/coords";
 export { commitGesture, commitSystemUpdate } from "./engine/scene-commit";
 export type { CommitOptions } from "./engine/scene-commit";
 
-export { getKind, isSticky, getDirection, toExcalidraw, fromExcalidraw } from "./elements/mapping";
+export {
+  getKind,
+  isSticky,
+  isPolygon,
+  getDirection,
+  toExcalidraw,
+  fromExcalidraw,
+} from "./elements/mapping";
 
 export * from "./theme/index";
 
@@ -68,6 +75,9 @@ export type { CreateStickyOptions, StickyPair, MeasureLine } from "./elements/st
 
 export { createShape } from "./elements/shape";
 export type { CreateShapeOptions, ShapeResult, HbShapeKind } from "./elements/shape";
+
+export { createPolygon, polygonPath, HB_POLYGON_KINDS } from "./elements/polygon";
+export type { CreatePolygonOptions, HbPolygonKind, PolygonBox } from "./elements/polygon";
 
 export { createText, realignTextForContent } from "./elements/text";
 export type { CreateTextOptions } from "./elements/text";
@@ -98,7 +108,7 @@ export {
 } from "./elements/image";
 export type { CreateImageOptions, ImageValidation, HbImageMime } from "./elements/image";
 
-export { createDraw, simplifyStroke } from "./elements/draw";
+export { createDraw, penInkWidth, settleStroke, simplifyStroke } from "./elements/draw";
 export type { CreateDrawOptions, StrokePoint } from "./elements/draw";
 
 export { bumpVersion } from "./elements/factory";
@@ -120,7 +130,10 @@ export { createImageTool } from "./tools/image-tool";
 export type { ImageTool, ImageToolOptions, ImageAssetOutbound } from "./tools/image-tool";
 
 export { createDrawTool } from "./tools/draw-tool";
-export type { DrawTool, DrawToolOptions, DrawStrokeOutbound } from "./tools/draw-tool";
+export type { DrawTool, DrawToolOptions, DrawStrokeOutbound, HbPen } from "./tools/draw-tool";
+
+export { createPolygonTool } from "./tools/polygon-tool";
+export type { PolygonPreview, PolygonTool, PolygonToolOptions } from "./tools/polygon-tool";
 
 export { createContextMenuTool } from "./tools/context-menu-tool";
 export type { ContextMenuTool, ContextMenuToolOptions } from "./tools/context-menu-tool";

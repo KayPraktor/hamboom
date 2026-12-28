@@ -1,14 +1,16 @@
-import { formatJalaliShort } from "@hamboom/i18n";
+import { formatJalaliRecent } from "@hamboom/i18n";
 import type { BoardSummary } from "@hamboom/shared-types";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { errorMessage } from "../api/error-message.ts";
 import { BoardCardMenu } from "./BoardCardMenu.tsx";
+import { BoardThumb } from "./BoardThumb.tsx";
 import type { BoardsFilter } from "./boards-queries.ts";
 import { useBoards, useRestoreBoard, useToggleFavorite } from "./boards-queries.ts";
 import { FolderNav } from "./FolderNav.tsx";
 import { NewBoardDialog } from "./NewBoardDialog.tsx";
+import { QuickStart } from "./QuickStart.tsx";
 import {
   filterForSelection,
   headingForSelection,
@@ -25,17 +27,19 @@ export function DashboardPage() {
   const [q, setQ] = useState("");
 
   const trash = isTrashView(selection);
+  const searching = q.trim().length > 0;
   const filter: BoardsFilter = {
     ...filterForSelection(selection),
-    ...(q.trim().length > 0 ? { q: q.trim() } : {}),
+    ...(searching ? { q: q.trim() } : {}),
   };
 
   const boards = useBoards(filter);
-  const [creating, setCreating] = useState(false);
+  const [gallery, setGallery] = useState<{ teamId: string } | null>(null);
   const navigate = useNavigate();
+  const openBoard = (boardId: string) => void navigate({ to: "/b/$boardId", params: { boardId } });
 
   return (
-    <div className="dashboard-layout">
+    <div className="dashboard-layout dashboard-layout--wide">
       <FolderNav selection={selection} onSelect={setSelection} />
 
       <div className="dashboard">
@@ -55,7 +59,7 @@ export function DashboardPage() {
                 type="button"
                 className="btn btn--primary"
                 aria-haspopup="dialog"
-                onClick={() => setCreating(true)}
+                onClick={() => setGallery({ teamId: "" })}
               >
                 بوردِ جدید
               </button>
@@ -63,11 +67,16 @@ export function DashboardPage() {
           </div>
         </div>
 
-        {creating && (
+        {gallery && (
           <NewBoardDialog
-            onClose={() => setCreating(false)}
-            onCreated={(boardId) => void navigate({ to: "/b/$boardId", params: { boardId } })}
+            initialTeamId={gallery.teamId}
+            onClose={() => setGallery(null)}
+            onCreated={openBoard}
           />
+        )}
+
+        {selection.kind === "all" && !searching && (
+          <QuickStart onCreated={openBoard} onShowAll={(teamId) => setGallery({ teamId })} />
         )}
 
         {boards.isPending ? (
@@ -77,7 +86,7 @@ export function DashboardPage() {
             {errorMessage(boards.error)}
           </p>
         ) : boards.data.length === 0 ? (
-          <EmptyState selection={selection} searching={q.trim().length > 0} />
+          <EmptyState selection={selection} searching={searching} />
         ) : (
           <ul className="board-grid">
             {boards.data.map((board) =>
@@ -103,41 +112,41 @@ function BoardCard({ board }: { board: BoardSummary }) {
   return (
     <li className="board-card">
       <Link to="/b/$boardId" params={{ boardId: board.id }} className="board-card__open">
-        <div className="board-card__thumb" aria-hidden="true">
-          {board.title.trim().slice(0, 1) || "ب"}
-        </div>
+        <BoardThumb board={board} />
         <div className="board-card__body">
           <span className="board-card__title">{board.title || "بدونِ عنوان"}</span>
           <span className="board-card__meta">
-            آخرین فعالیت: {formatJalaliShort(new Date(board.lastActivityAt))}
+            آخرین تغییر: {formatJalaliRecent(new Date(board.lastActivityAt))}
           </span>
         </div>
       </Link>
-      <button
-        type="button"
-        className={board.isFavorite ? "star star--on" : "star"}
-        disabled={toggleFavorite.isPending}
-        aria-label={board.isFavorite ? "برداشتن نشان" : "نشان‌کردن"}
-        aria-pressed={board.isFavorite}
-        onClick={() => toggleFavorite.mutate({ id: board.id, isFavorite: board.isFavorite })}
-      >
-        {board.isFavorite ? "★" : "☆"}
-      </button>
-      {canManage && (
-        <div className="board-card__menu-wrap">
-          <button
-            type="button"
-            className="board-card__menu-btn"
-            aria-label="گزینه‌های بورد"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            ⋯
-          </button>
-          {menuOpen && <BoardCardMenu board={board} onClose={() => setMenuOpen(false)} />}
-        </div>
-      )}
+      <div className="board-card__actions">
+        <button
+          type="button"
+          className={board.isFavorite ? "star star--on" : "star"}
+          disabled={toggleFavorite.isPending}
+          aria-label={board.isFavorite ? "برداشتن نشان" : "نشان‌کردن"}
+          aria-pressed={board.isFavorite}
+          onClick={() => toggleFavorite.mutate({ id: board.id, isFavorite: board.isFavorite })}
+        >
+          {board.isFavorite ? "★" : "☆"}
+        </button>
+        {canManage && (
+          <div className="board-card__menu-wrap">
+            <button
+              type="button"
+              className="board-card__menu-btn"
+              aria-label="گزینه‌های بورد"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              ⋯
+            </button>
+            {menuOpen && <BoardCardMenu board={board} onClose={() => setMenuOpen(false)} />}
+          </div>
+        )}
+      </div>
     </li>
   );
 }
@@ -146,9 +155,7 @@ function TrashCard({ board }: { board: BoardSummary }) {
   const restore = useRestoreBoard();
   return (
     <li className="board-card board-card--trashed">
-      <div className="board-card__thumb board-card__thumb--muted" aria-hidden="true">
-        {board.title.trim().slice(0, 1) || "ب"}
-      </div>
+      <BoardThumb board={board} />
       <div className="board-card__body">
         <span className="board-card__title">{board.title || "بدونِ عنوان"}</span>
         {/* ★ M6 فاز ۳ (ارثیه‌ی M3/M5-D9): سیاستِ سطل = ۳۰ روز (`TRASH_RETENTION_DAYS`، تصمیمِ مالک). */}
@@ -156,7 +163,7 @@ function TrashCard({ board }: { board: BoardSummary }) {
       </div>
       <button
         type="button"
-        className="btn btn--ghost btn--sm"
+        className="btn btn--ghost btn--sm board-card__restore"
         disabled={restore.isPending}
         onClick={() => restore.mutate(board.id)}
       >
@@ -175,6 +182,6 @@ function EmptyState({ selection, searching }: { selection: Selection; searching:
         ? "سطلِ بازیافت خالی است."
         : selection.kind === "folder"
           ? "این فولدر خالی است. با منوی «⋯» یک بورد را به این‌جا بیاورید."
-          : "هنوز بوردی نساخته‌اید. با «بوردِ جدید» شروع کنید.";
+          : "هنوز بوردی نساخته‌اید. برای شروع یکی از گزینه‌های بالا را انتخاب کنید.";
   return <div className="empty-state">{message}</div>;
 }

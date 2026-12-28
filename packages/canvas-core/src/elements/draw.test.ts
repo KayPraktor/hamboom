@@ -2,7 +2,7 @@ import { hbElement } from "@hamboom/shared-types";
 import { describe, expect, it } from "vitest";
 
 import { getKind } from "./mapping";
-import { createDraw, simplifyStroke, type StrokePoint } from "./draw";
+import { createDraw, settleStroke, simplifyStroke, type StrokePoint } from "./draw";
 
 let counter = 0;
 function seed() {
@@ -86,6 +86,40 @@ describe("simplifyStroke (RDP)", () => {
       [4, 0],
     ];
     expect(simplifyStroke(zig, 2).length).toBeLessThanOrEqual(simplifyStroke(zig, 0.1).length);
+  });
+});
+
+describe("settleStroke", () => {
+  /** کاری که موتور پیش از کشیدنِ قلم با نقطه‌ها می‌کند: هر بار فقط ۵۷٫۵٪ِ راه تا نقطه‌ی بعدی (`streamline: 0.5`ِ perfect-freehand). */
+  const ink = (points: StrokePoint[]) => {
+    let at = points[0]!;
+    return points.map((p): StrokePoint => {
+      at = [at[0] + (p[0] - at[0]) * 0.575, at[1] + (p[1] - at[1]) * 0.575];
+      return at;
+    });
+  };
+  const z: StrokePoint[] = [
+    [0, 0],
+    [100, 0],
+    [0, 100],
+    [100, 100],
+  ];
+
+  it("★ مرکب به هر گوشه و به سرِ خط می‌رسد؛ بی‌آن خطِ راست ۴۰٪ کوتاه‌تر می‌شد", () => {
+    const missesOf = (points: StrokePoint[]) =>
+      z.map(([x, y]) => Math.min(...ink(points).map((p) => Math.hypot(p[0] - x, p[1] - y))));
+    expect(Math.max(...missesOf(z))).toBeGreaterThan(40);
+    const settled = missesOf(settleStroke(z));
+    expect(Math.max(...settled)).toBeLessThan(2);
+    expect(settled.at(-1)).toBeLessThan(0.5);
+    // در نمای چهاربرابر همان دو پیکسلِ صفحه است.
+    expect(Math.max(...missesOf(settleStroke(z, 1 / 4)))).toBeLessThan(0.5);
+  });
+
+  it("فقط همان نقطه‌ها تکرار می‌شوند، پس اندازه و جای عنصر عوض نمی‌شود", () => {
+    const settled = settleStroke(z);
+    expect(settled.filter((p, i) => p !== settled[i - 1])).toEqual(z);
+    expect(settled.length).toBeLessThan(30);
   });
 });
 

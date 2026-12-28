@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -128,6 +128,24 @@ describe("دعوت‌شونده", () => {
     );
     open("/invite#secret-token");
     expect(await screen.findByRole("alert")).toHaveTextContent("این دعوت برای شماره‌ی دیگری است.");
+  });
+
+  it("سرور در دسترس نبود: همین را می‌گوید، نه «در حال پذیرش»ِ بی‌پایان؛ و با وصل‌شدن می‌پذیرد", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.auth.refresh.mockRejectedValue(new TypeError("Failed to fetch"));
+      open("/invite#tok-1");
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(await screen.findByRole("alert")).toHaveTextContent("اتصال برقرار نیست");
+      expect(api.teams.acceptInvite).not.toHaveBeenCalled();
+
+      api.auth.refresh.mockResolvedValue(true);
+      fireEvent.click(screen.getByRole("button", { name: "دوباره تلاش کن" }));
+      expect(await screen.findByText("داشبورد")).toBeInTheDocument();
+      expect(api.teams.acceptInvite).toHaveBeenCalledExactlyOnceWith("tok-1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("نشانیِ بی‌توکن به سرور نمی‌رود، ولی لینکِ کاملی که بعدش در همان تب باز شود کار می‌کند", async () => {

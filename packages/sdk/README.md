@@ -31,7 +31,9 @@ const { token } = await api.boards.rtToken(board.id);                // برای
 
 - ★ **access token در حافظه، نه `localStorage`.** فقط کوکیِ refreshِ HttpOnly پایدار است.
 - ★ **روی ۴۰۱ یک‌بار refresh + retryِ خودکار** (`credentials:include`)؛ چند ۴۰۱ همزمان **یک‌بار**
-  refresh می‌کنند (وعده‌ی مشترک). اگر refresh هم شکست خورد → `onSessionEnded`.
+  refresh می‌کنند (وعده‌ی مشترک). اگر سرور refresh را هم رد کرد → `onSessionEnded`.
+  ⚠️ قطعیِ شبکه و خطای خودِ سرور آن را صدا **نمی‌زند**: نشست شاید هنوز زنده است. درخواست همان خطا را می‌دهد و
+  `isServerAnswer(error)` می‌گوید سرور جواب داده یا نه.
 - ★ **fail-closed** — خطا را `SdkError` (code/status/requestId/details، قالبِ §۵) می‌اندازد.
 
 ## ⚠️ دارایی (تله‌ی مرورگر — کشفِ M3 گام ۱۱٫۲)

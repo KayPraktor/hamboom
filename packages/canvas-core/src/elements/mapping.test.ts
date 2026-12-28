@@ -1,3 +1,4 @@
+import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
 import { hbElement, type HbElement, type HbKind } from "@hamboom/shared-types";
 import { describe, expect, it } from "vitest";
 
@@ -140,6 +141,41 @@ describe("round-trip — هر هفت نوع بدون تلفات برمی‌گر�
       const twice = fromExcalidraw(toExcalidraw(once));
       expect(twice).toEqual(once);
     }
+  });
+});
+
+/**
+ * ★★ سازنده‌های خودِ موتور، نه نمونه‌ی دستی.
+ *
+ * کاربر فریم و خط را با ابزارِ موتور می‌کشد، و موتور دو فیلد را آن‌طور که قرارداد می‌خواهد پر نمی‌کند: فریمِ تازه `name: null`
+ * دارد و خط اصلاً `elbowed` ندارد. سرور چنین عنصری را هنگامِ بازکردنِ بورد کنار می‌گذارد، پس فریم و خط بی‌صدا ناپدید می‌شدند.
+ */
+describe("عنصری که ابزارِ خودِ موتور می‌سازد با قراردادِ ما می‌خواند", () => {
+  const drawn = convertToExcalidrawElements([
+    { type: "rectangle", x: 0, y: 0, id: "rect" },
+    { type: "ellipse", x: 0, y: 0 },
+    { type: "diamond", x: 0, y: 0 },
+    { type: "arrow", x: 0, y: 0 },
+    { type: "line", x: 0, y: 0 },
+    { type: "frame", children: ["rect"] },
+  ]) as unknown as Parameters<typeof fromExcalidraw>[0][];
+  const drawnOf = (type: string) => drawn.find((element) => element.type === type)!;
+
+  it("خودِ موتور هنوز همین دو فیلد را خالی می‌گذارد", () => {
+    // اگر نسخه‌ی تازه‌ی موتور پرشان کند، این‌جا قرمز می‌شود و تستِ بعدی دیگر چیزی را ثابت نمی‌کند.
+    expect(drawnOf("frame").name).toBeNull();
+    expect(drawnOf("line")).not.toHaveProperty("elbowed");
+  });
+
+  for (const type of ["rectangle", "ellipse", "diamond", "arrow", "line", "frame"]) {
+    it(`${type}`, () => {
+      expect(hbElement.safeParse(fromExcalidraw(drawnOf(type))).error?.issues).toBeUndefined();
+    });
+  }
+
+  it("★ فریمِ بی‌نام روی بوم نامِ فارسی دارد، نه «Frame» و نه جای خالی", () => {
+    // موتور برای `null` «Frame» می‌نویسد و برای رشته‌ی خالی هیچ برچسبی نمی‌کشد، پس نمی‌شود رویش کلیک کرد و نام گذاشت.
+    expect(toExcalidraw(fromExcalidraw(drawnOf("frame"))).name).toBe("فریم");
   });
 });
 

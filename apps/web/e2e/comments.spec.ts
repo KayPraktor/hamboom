@@ -36,6 +36,23 @@ const yellow = (page: Page) =>
     return count;
   });
 
+/**
+ * صفحه‌ی «در دسترس نیست» می‌مانَد: یک دقیقه بعد نه دوباره توکن خواسته و نه بوردِ خالی را نشان داده. درخواستِ آخر مرز است، تا هرچه پیش از
+ * آن راه افتاده دیده شده باشد.
+ */
+async function staysClosed(page: Page): Promise<void> {
+  const refusal = page.getByText("بوم در دسترس نیست");
+  await expect(refusal).toBeVisible();
+  const askedAgain: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/rt-token")) askedAgain.push(request.url());
+  });
+  await page.clock.fastForward(60_000);
+  await page.evaluate(() => fetch("/", { cache: "no-store" }).then((response) => response.text()));
+  expect(askedAgain).toEqual([]);
+  await expect(refusal).toBeVisible();
+}
+
 test("از لینک تا کامنت، از منشن تا همان گفت‌وگو؛ سنجاق دنبالِ استیکی می‌رود و بعد از حذفش می‌مانَد", async ({
   page: owner,
   browser,
@@ -94,8 +111,7 @@ test("از لینک تا کامنت، از منشن تا همان گفت‌وگ�
   const threadUrl = owner.url();
 
   // ── مالک: لینکی که با آن می‌شود کامنت گذاشت ──
-  await owner.getByRole("button", { name: "گزینه‌های بورد" }).click();
-  await owner.getByRole("menuitem", { name: "اشتراک‌گذاری…" }).click();
+  await owner.getByRole("button", { name: "اشتراک‌گذاری", exact: true }).click();
   const share = owner.getByRole("dialog", { name: "اشتراک‌گذاری" });
   await share.getByRole("radio", { name: "هر کس لینک دارد، کامنت می‌گذارد" }).check();
   await shot(owner, "1-share-before-save");
@@ -203,8 +219,7 @@ test("از لینک تا کامنت، از منشن تا همان گفت‌وگ�
   await guest.goto(threadUrl);
   await expect(pins(guest)).toHaveCount(1, { timeout: 15_000 });
   await saved(guest);
-  await owner.getByRole("button", { name: "گزینه‌های بورد" }).click();
-  await owner.getByRole("menuitem", { name: "اشتراک‌گذاری…" }).click();
+  await owner.getByRole("button", { name: "اشتراک‌گذاری", exact: true }).click();
   await share.getByRole("radio", { name: "خصوصی" }).check();
   const accessSaved = owner.waitForResponse(
     (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
@@ -212,10 +227,10 @@ test("از لینک تا کامنت، از منشن تا همان گفت‌وگ�
   await share.getByRole("button", { name: "ذخیره‌ی دسترسی" }).click();
   expect((await accessSaved).status()).toBe(200);
   await guest.clock.fastForward(46_000); // تا نوبتِ تازه‌کردنِ توکن، ۴۵ ثانیه
-  await expect(guest.getByText("بوم در دسترس نیست")).toBeVisible();
+  await staysClosed(guest);
   expect(refused).toEqual([]);
   await guest.reload();
-  await expect(guest.getByText("بوم در دسترس نیست")).toBeVisible();
+  await staysClosed(guest);
   await guest.goto(link);
   await expect(guest.getByRole("alert")).toHaveText("لینک نامعتبر یا غیرفعال است.");
 

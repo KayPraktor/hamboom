@@ -135,7 +135,10 @@ test("★★ کدام دایرکتیوهای CSP بوم را می‌شکنند �
 
   // ── یک بوردِ واقعی می‌سازیم و نشانی‌اش را برمی‌داریم ──
   await page.getByRole("button", { name: "بوردِ جدید" }).click();
-  await page.getByRole("button", { name: /بوردِ خالی/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /بوردِ خالی/ })
+    .click();
   await expect(page).toHaveURL(/\/b\//, { timeout: 30_000 });
   const boardUrl = new URL(page.url()).pathname;
 

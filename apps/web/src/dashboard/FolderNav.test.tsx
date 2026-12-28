@@ -21,11 +21,13 @@ const { api } = vi.hoisted(() => ({
 vi.mock("../api/client.ts", () => ({ api }));
 
 const establish = vi.fn();
+const onSelect = vi.fn();
 const session = {
   status: "authenticated",
   user: null,
   teams: [{ id: "t0", name: "فضای شخصی" } as Team],
   establish,
+  retry: vi.fn(),
   signOut: vi.fn(),
 } satisfies SessionValue;
 
@@ -37,7 +39,7 @@ function open() {
       createRoute({
         getParentRoute: () => root,
         path: "/",
-        component: () => <FolderNav selection={{ kind: "all" }} onSelect={() => undefined} />,
+        component: () => <FolderNav selection={{ kind: "all" }} onSelect={onSelect} />,
       }),
       createRoute({
         getParentRoute: () => root,
@@ -82,5 +84,31 @@ describe("ساختنِ تیم", () => {
     await user.click(screen.getByRole("button", { name: "ساختنِ تیم" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("کمی صبر کن.");
     expect(screen.getByLabelText("نامِ تیمِ نو")).toHaveValue("طراحی");
+  });
+});
+
+describe("فضاها در صفحه‌ی باریک", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.folders.list.mockResolvedValue({ folders: [{ id: "f1", name: "کمپین" }] });
+  });
+
+  it("پشتِ یک دکمه‌اند و با انتخابِ فولدر دوباره بسته می‌شوند تا بوردها دیده شوند", async () => {
+    const { user } = open();
+    const toggle = await screen.findByRole("button", { name: "فضاها و فولدرها" });
+    const spaces = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(spaces).toContainElement(await screen.findByRole("button", { name: /^کمپین/ }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(spaces).not.toHaveClass("folder-nav__section--open");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(spaces).toHaveClass("folder-nav__section--open");
+
+    await user.click(screen.getByRole("button", { name: /^کمپین/ }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "folder", folderId: "f1" }),
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -58,6 +58,14 @@ describe("a11y — نامِ در دسترسِ همه‌ی دکمه‌ها (گا�
     expect(unnamedButtons(container)).toEqual([]);
   });
 
+  it("Toolbarِ عمودی، با واگرد و ازنو", () => {
+    const history = { canUndo: false, canRedo: false, onUndo: noop, onRedo: noop };
+    const { container } = render(
+      <Toolbar orientation="vertical" activeTool="select" onSelectTool={noop} history={history} />,
+    );
+    expect(unnamedButtons(container)).toEqual([]);
+  });
+
   it("StylePanel (۳ انتخاب — شاملِ هم‌ترازی/توزیع)", () => {
     const { container } = render(
       <StylePanel

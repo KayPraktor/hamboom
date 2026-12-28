@@ -32,12 +32,18 @@ const OUT_DIR = "node_modules/.cache/e2e-bundle";
 export default defineConfig({
   testDir: "./e2e",
   testMatch: [
+    "**/dashboard.spec.ts",
     "**/export.spec.ts",
     "**/templates.spec.ts",
     "**/versions.spec.ts",
     "**/comments.spec.ts",
     "**/invite.spec.ts",
     "**/sign-out.spec.ts",
+    "**/connection-loss.spec.ts",
+    "**/toolbar.spec.ts",
+    "**/selection-bar.spec.ts",
+    "**/shapes-pen.spec.ts",
+    "**/board-view.spec.ts",
   ],
   fullyParallel: false,
   workers: 1,

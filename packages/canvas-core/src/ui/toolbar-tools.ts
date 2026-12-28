@@ -43,6 +43,28 @@ export const HB_TOOLS: readonly ToolMeta[] = [
   { id: "laser", labelKey: "tool.laser", shortcut: "l" },
 ];
 
+/** یک خانه‌ی نوارِ عمودی. کلیک رویش ابزارِ **اولش** را می‌گیرد؛ بقیه کنارِ همان دکمه انتخاب می‌شوند. */
+export interface ToolbarSlot {
+  id: string;
+  labelKey: string;
+  tools: readonly [ToolId, ...ToolId[]];
+}
+
+/**
+ * چیدمانِ نوارِ عمودی: هشت دکمه برای دوازده ابزار. هم‌خانواده‌ها زیرِ یک دکمه‌اند و کم‌مصرف‌ها در «بیشتر» (`more`)، چون دوازده آیکونِ
+ * پشتِ‌سرِهم یک ستونِ بلندِ یکدست می‌شد که هیچ‌چیزش پیدا نبود. میانبرها و `ToolId` دست نمی‌خورند.
+ */
+export const HB_TOOLBAR_SLOTS: readonly ToolbarSlot[] = [
+  { id: "select", labelKey: "tool.select", tools: ["select"] },
+  { id: "sticky", labelKey: "tool.sticky", tools: ["sticky"] },
+  { id: "text", labelKey: "tool.text", tools: ["text"] },
+  { id: "shape", labelKey: "tool.shapes", tools: ["shape", "connector"] },
+  { id: "pen", labelKey: "tool.pen", tools: ["pen", "eraser"] },
+  { id: "frame", labelKey: "tool.frame", tools: ["frame"] },
+  { id: "comment", labelKey: "tool.comment", tools: ["comment"] },
+  { id: "more", labelKey: "tool.more", tools: ["hand", "image", "laser"] },
+];
+
 /** نگاشتِ میانبر (حرفِ کوچک) → شناسه‌ی ابزار. */
 export const HB_TOOL_SHORTCUTS: Readonly<Record<string, ToolId>> = Object.fromEntries(
   HB_TOOLS.map((tool) => [tool.shortcut, tool.id]),

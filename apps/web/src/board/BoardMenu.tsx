@@ -3,15 +3,15 @@ import type { ReactNode } from "react";
 /**
  * منوی سه‌نقطه‌ی بورد — فقط امکاناتی که **پشتشان کارِ واقعی هست** (تاییدِ مالک ۱۴۰۵/۰۶/۱۲):
  *
- * - **نمایش (محلی، با همتاها هم‌گام نمی‌شود — مثلِ منوی View میرو):** شبکه (`gridModeEnabled`)،
- *   چسبیدن/هم‌ترازی (`objectsSnapModeEnabled`)، مکان‌نمای همکاران (گیتِ رندرِ `PeerCursors`).
+ * - **نمایش (محلی، با همتاها هم‌گام نمی‌شود — مثلِ منوی View میرو):** شبکه‌ی پس‌زمینه ([`BoardGrid`](./BoardGrid.tsx)، فقط
+ *   نقش)، چسبیدن/هم‌ترازی (`objectsSnapModeEnabled`)، مکان‌نمای همکاران (گیتِ رندرِ `PeerCursors`).
  * - **ویرایش (ویرایشگر+):** واگرد/ازنو روی همان `UndoScope`ِ Yjs که `Ctrl+Z` می‌زند (ADR-035).
- * - **اشتراک‌گذاری (فقط مالک):** حالتِ دسترسی، لینک و افزودنِ هم‌تیمی (M7 فاز ۶، [`SharePanel`](./SharePanel.tsx)).
  * - **خروجی (همه‌ی نقش‌ها):** پنلِ PNG/SVG/PDF را باز می‌کند (M7 فاز ۳، [`ExportPanel`](./ExportPanel.tsx)).
  * - **کامنت‌های حل‌شده (نمایش):** سنجاقِ گفت‌وگوهای بسته را هم نشان می‌دهد (M7 فاز ۶). خودِ کامنت ابزارِ نوار است، نه آیتمِ منو.
  * - **تاریخچه (ویرایشگر+):** نسخه‌ها، پیش‌نمایش و بازگردانی (M7 فاز ۵، [`VersionsPanel`](./VersionsPanel.tsx)).
  * - **بورد:** تغییرِ نام (`PATCH /boards/:id`، ویرایشگر+) و حذف به سطلِ بازیافت (`DELETE /boards/:id`، فقط owner).
  *
+ * اشتراک‌گذاری دکمه‌ی جدای خودش را روی بورد دارد ([`ShareButton`](./ShareButton.tsx)).
  * تکثیر و قالب مالِ داشبوردند (`BoardCardMenu` و `NewBoardDialog`)، چون هر دو بوردِ **دیگری** می‌سازند.
  *
  * استایل از `.card-menu`ِ موجود reuse می‌شود (ADR-024)، مثلِ `BoardCardMenu`.
@@ -31,7 +31,6 @@ export interface BoardMenuProps {
   onRedo: () => void;
   onRename: () => void;
   onDelete: () => void;
-  onShare: () => void;
   onExport: () => void;
   onHistory: () => void;
   onClose: () => void;
@@ -52,7 +51,6 @@ export function BoardMenu({
   onRedo,
   onRename,
   onDelete,
-  onShare,
   onExport,
   onHistory,
   onClose,
@@ -106,22 +104,6 @@ export function BoardMenu({
         )}
 
         <div className="card-menu__divider" />
-        {isOwner && (
-          <button
-            type="button"
-            role="menuitem"
-            className="card-menu__item board-menu__item"
-            onClick={() => {
-              onClose();
-              onShare();
-            }}
-          >
-            <span className="board-menu__icon" aria-hidden="true">
-              ↗
-            </span>
-            اشتراک‌گذاری…
-          </button>
-        )}
         <button
           type="button"
           role="menuitem"

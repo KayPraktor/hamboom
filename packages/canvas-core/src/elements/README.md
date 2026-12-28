@@ -3,8 +3,8 @@
 سازنده، نرمال‌ساز و نگاشت انواع عنصر هم‌بوم.
 
 **اینجا می‌آید:** `sticky.ts`, `shape.ts`, `text.ts`, `connector.ts`,
-`connector-routing.ts`, `frame.ts`, `image.ts`, `draw.ts`, و `mapping.ts`
-(`toExcalidraw` / `fromExcalidraw` / `getKind`).
+`connector-routing.ts`, `frame.ts`, `image.ts`, `draw.ts`, `polygon.ts` و `mapping.ts`
+(`toExcalidraw` / `fromExcalidraw` / `getKind` / `isPolygon`).
 
 **قاعده‌ی ADR-010:** هیچ کدی خارج از `mapping.ts` نباید روی `element.type` شرط بگذارد.
 همیشه `getKind(element)` — چون `type` چیزی است که موتور رندر می‌فهمد و

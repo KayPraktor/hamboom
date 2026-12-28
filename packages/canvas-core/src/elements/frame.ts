@@ -40,7 +40,7 @@ export function createFrame(options: CreateFrameOptions): HbElement {
     y,
     width = HB_SIZE.frame.width,
     height = HB_SIZE.frame.height,
-    name = "فریم بدون عنوان",
+    name = HB_FRAME_DEFAULTS.name,
     authorId,
     index = "a0",
     color = HB_FRAME_DEFAULTS.color,

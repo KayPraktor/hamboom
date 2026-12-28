@@ -18,7 +18,9 @@
 3. ★ **لایه‌های سرور/UI/Yjs ممنوع:** storage/auth-core/assets، react/excalidraw، ydoc-schema/canvas —
    هیچ‌کدام. sdk فقط قراردادِ سیم را می‌داند.
 4. ★ **access token در حافظه، نه localStorage** (فاز ۸/handoff). روی **۴۰۱** یک‌بار refresh + retryِ خودکار
-   (کوکیِ HttpOnly با `credentials:include`)؛ refreshِ همزمان **یک‌بار** اجرا می‌شود (وعده‌ی مشترک).
+   (کوکیِ HttpOnly با `credentials:include`)؛ refreshِ همزمان **یک‌بار** اجرا می‌شود (`refreshOnce`، برای `auth.refresh()` هم).
+   ★★ **قطعی خروج نیست** (۱۴۰۵/۱۰/۰۷): `isServerAnswer` (`errors.ts`) جوابِ سرور را از قطعیِ شبکه، ۵xx، ۴۰۸ و ۴۲۹ جدا می‌کند. فقط اولی `onSessionEnded` را صدا می‌زند؛ در بقیه `auth.refresh()`
+   و خودِ درخواست همان خطای قطعی را می‌دهند. ⚠️ پس `auth.refresh()` سه نتیجه دارد: `true`، `false` (نشست تمام است) و **خطا** (معلوم نیست).
    ⚠️⚠️ **استثنا — هر درخواستی که از مبدأِ ما بیرون می‌رود `credentials: "same-origin"` می‌گیرد** (`Opts.credentials`،
    M6 ردیفِ ۸٫۶). امروز فقط `assets.resolveBlob` است: ۳۰۲ به انبار. با `include`، مرورگر از انبار
    `Access-Control-Allow-Credentials: true` می‌خواهد؛ MinIO می‌دهد و آروان نه ⇒ روی هر محیطِ ما سبز بود و روی
@@ -30,8 +32,8 @@
 
 | فایل | چیست |
 |---|---|
-| `src/client.ts` | `createClient({ baseUrl, fetch? })` → متدهای گروه‌بندی‌شده (auth/me/teams/folders/boards/billing/links/assets/**admin** — M6: `admin.me`, `admin.stepUp.{request,verify}`, `admin.audit(query)` (keyset: `nextCursor` را برگردان، `null` = پایان)، فاز ۵: `admin.search(q)`, `admin.users.{get, boards, revealPhone, suspend, unsuspend}`, `admin.teams.get` (`suspend`/`unsuspend` بدونِ step-upِ تازه **۴۲۸ `STEP_UP_REQUIRED`** می‌دهند — مصرف‌کننده `stepUp.request/verify` را می‌زند و دوباره)؛ مسیرهای `internal`، فقط `sdk:contract` شکلشان را می‌سنجد). ★ `onSessionEnded(reason?)` — M6 ۵٫۲: `reason.code` کدِ خطای آخرین refreshِ ناموفق (`USER_SUSPENDED` = حساب معلق، نه «دوباره وارد شو»)؛ افزودنی و اختیاری |
-| `src/errors.ts` | `SdkError` (code/status/requestId/details — قالبِ §۵) |
+| `src/client.ts` | `createClient({ baseUrl, fetch? })` → متدهای گروه‌بندی‌شده (auth/me/teams/folders/boards/billing/links/assets/**admin** — M6: `admin.me`, `admin.stepUp.{request,verify}`, `admin.audit(query)` (keyset: `nextCursor` را برگردان، `null` = پایان)، فاز ۵: `admin.search(q)`, `admin.users.{get, boards, revealPhone, suspend, unsuspend}`, `admin.teams.get` (`suspend`/`unsuspend` بدونِ step-upِ تازه **۴۲۸ `STEP_UP_REQUIRED`** می‌دهند — مصرف‌کننده `stepUp.request/verify` را می‌زند و دوباره)؛ مسیرهای `internal`، فقط `sdk:contract` شکلشان را می‌سنجد). ★ `onSessionEnded(reason?)` — M6 ۵٫۲: `reason.code` کدِ خطای آخرین refreshِ ردشده (`USER_SUSPENDED` = حساب معلق، نه «دوباره وارد شو»)؛ افزودنی و اختیاری |
+| `src/errors.ts` | `SdkError` (code/status/requestId/details — قالبِ §۵) · `isServerAnswer` |
 | `contract/`(نیست) | تستِ قراردادی در `scripts/sdk-contract.ts` است (DB لازم دارد، بیرونِ verify) |
 
 ## دستورات

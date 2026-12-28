@@ -47,7 +47,7 @@ describe("createFrame", () => {
 
   it("نام پیش‌فرض فارسی است", () => {
     const frame = createFrame({ x: 0, y: 0, ...seed() });
-    expect((frame as { name: string }).name).toBe("فریم بدون عنوان");
+    expect((frame as { name: string }).name).toBe("فریم");
   });
 
   it("رنگ در customData ذخیره می‌شود", () => {

@@ -1,7 +1,13 @@
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { HbElement } from "@hamboom/shared-types";
 
-import { createDraw, simplifyStroke, type StrokePoint } from "../elements/draw";
+import {
+  createDraw,
+  PEN_PRESSURE,
+  settleStroke,
+  simplifyStroke,
+  type StrokePoint,
+} from "../elements/draw";
 import { toExcalidraw } from "../elements/mapping";
 import { viewportCoordsToSceneCoords } from "../engine/coords";
 import { commitGesture } from "../engine/scene-commit";
@@ -35,14 +41,20 @@ export interface DrawStrokeOutbound {
   emitElementChanges(changes: ElementChangeSet): void;
 }
 
+export interface HbPen {
+  color: string;
+  /** `strokeWidth`ِ عنصر؛ پهنای دیده‌شده بیشتر است ({@link penInkWidth}). */
+  width: number;
+}
+
 export interface DrawToolOptions {
   api: ExcalidrawImperativeAPI;
   outbound: DrawStrokeOutbound;
   authorId: string;
   root?: Document | HTMLElement;
-  color?: string;
-  width?: number;
-  /** آستانه‌ی ساده‌سازی RDP بر حسب پیکسلِ صحنه. پیش‌فرض ۱. */
+  /** قلمِ استروکِ بعدی. تابع است تا انتخاب در نوار بلافاصله اثر کند؛ وسطِ یک استروک عوض نمی‌شود. */
+  getPen?: () => HbPen;
+  /** آستانه‌ی ساده‌سازی RDP بر حسب پیکسلِ **صفحه**، تا نوشته‌ی ریز با نمای بزرگ هم درست بماند. پیش‌فرض ۰٫۷۵. */
   simplifyEpsilon?: number;
   /**
    * throttle پخش ephemeral (ms). نقاط **همیشه** ثبت می‌شوند؛ فقط نرخِ
@@ -50,7 +62,7 @@ export interface DrawToolOptions {
    */
   ephemeralThrottleMs?: number;
   /** رندر استروکِ محلیِ در حال کشیدن (مختصات صحنه). `null` یعنی پایان/پاک. */
-  onLocalStroke?: (points: StrokePoint[] | null) => void;
+  onLocalStroke?: (points: StrokePoint[] | null, pen: HbPen) => void;
   onCommitted?: (element: HbElement) => void;
   now?: () => number;
 }
@@ -69,9 +81,8 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     outbound,
     authorId,
     root = typeof document === "undefined" ? undefined : document,
-    color = HB_UI_COLORS.text,
-    width = 3,
-    simplifyEpsilon = 1,
+    getPen = () => ({ color: HB_UI_COLORS.text, width: 3 }),
+    simplifyEpsilon = 0.75,
     ephemeralThrottleMs = 16,
     onLocalStroke,
     onCommitted,
@@ -81,6 +92,7 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
   let active = false;
   let drawing = false;
   let points: StrokePoint[] = [];
+  let pen = getPen();
   let lastEmit = 0;
 
   const scenePoint = (event: { clientX: number; clientY: number }): StrokePoint => {
@@ -95,8 +107,7 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     outbound.emitEphemeral({
       kind: "draw-stroke",
       points: points.map((p) => [p[0], p[1]]),
-      color,
-      width,
+      ...pen,
     });
   };
 
@@ -109,10 +120,11 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     event.stopPropagation();
 
     drawing = true;
+    pen = getPen();
     points = [scenePoint(event)];
     lastEmit = now();
     emitStroke();
-    onLocalStroke?.(points);
+    onLocalStroke?.(points, pen);
   };
 
   const onPointerMove = (event: PointerEvent) => {
@@ -121,7 +133,7 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     event.stopPropagation();
 
     points.push(scenePoint(event)); // هر نقطه ثبت می‌شود
-    onLocalStroke?.(points);
+    onLocalStroke?.(points, pen);
 
     const t = now();
     if (t - lastEmit >= ephemeralThrottleMs) {
@@ -139,17 +151,19 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     const raw = points;
     points = [];
     outbound.emitEphemeral(null); // پایان استروکِ ephemeral
-    onLocalStroke?.(null);
+    onLocalStroke?.(null, pen);
 
     // یک نقطه/کلیک استروک نیست.
     if (raw.length < 2) return;
 
-    const simplified = simplifyStroke(raw, simplifyEpsilon);
+    const pixel = 1 / api.getAppState().zoom.value;
+    const settled = settleStroke(simplifyStroke(raw, simplifyEpsilon * pixel), pixel);
     const element = createDraw({
-      points: simplified,
+      points: settled,
+      pressures: settled.map(() => PEN_PRESSURE),
       authorId,
-      strokeColor: color,
-      strokeWidth: width,
+      strokeColor: pen.color,
+      strokeWidth: pen.width,
     });
 
     // نتیجه‌ی نهایی: صحنه‌ی محلی (یک ژست، یک undo) + دقیقاً یک تغییرِ ماندگار برای sync.
@@ -170,7 +184,7 @@ export function createDrawTool(options: DrawToolOptions): DrawTool {
     drawing = false;
     points = [];
     outbound.emitEphemeral(null);
-    onLocalStroke?.(null);
+    onLocalStroke?.(null, pen);
   };
 
   const activate = () => {

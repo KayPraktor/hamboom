@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { databaseEnvSchema, loadEnv } from "@hamboom/config";
 import { createLogger, createPostgresUpdateLog } from "@hamboom/realtime";
 import pg from "pg";
 
-import { addMember, cleanupSeed, seedBoard } from "./rt-seed.ts";
+import { addMember, cleanupSeed, seedBoard, type SeededBoard } from "./rt-seed.ts";
 
 /**
  * ★★★ سنجه‌ی ذخیره‌ی دسته‌ای روی Postgresِ **واقعی** — M7 ۷٫۵، [ADR-079](../ARCHITECTURE_DECISIONS.md#adr-079).
@@ -33,6 +34,8 @@ const log = createPostgresUpdateLog({ pool, logger: createLogger({ level: "fatal
 const seed = await seedBoard(pool);
 const boardId = seed.boardId;
 const userId = await addMember(pool, boardId, "editor");
+/** بوردهای دیگری که وسطِ کار ساخته می‌شوند — برای پاک‌سازیِ آخر. */
+const extra: SeededBoard[] = [];
 /** عددِ `i` در چهار بایت — تا هر ردیف خودش بگوید مالِ کدام صداکردن است. */
 const payload = (i: number): Uint8Array => new Uint8Array(new Uint32Array([i]).buffer);
 const numberOf = (b: Buffer): number => new Uint32Array(new Uint8Array(b).buffer)[0]!;
@@ -139,11 +142,69 @@ try {
     said === landed[0]?.n && said > 0,
     `${String(said)} تا گفتند ذخیره شد، ${String(landed[0]?.n)} ردیف هست`,
   );
+
+  // ── ۵) زمانِ آخرین کار روی بورد: ترتیبِ صفحه‌ی اول از همین ستون است ──
+  const active = await seedBoard(pool);
+  extra.push(active);
+  const activeUser = await addMember(pool, active.boardId, "editor");
+  const LONG_AGO = "2026-01-01T00:00:00Z";
+  await pool.query("UPDATE boards SET last_activity_at = $2 WHERE id = $1", [
+    active.boardId,
+    LONG_AGO,
+  ]);
+  const activityAt = async (): Promise<number> =>
+    (
+      await pool.query<{ at: Date }>("SELECT last_activity_at AS at FROM boards WHERE id = $1", [
+        active.boardId,
+      ])
+    ).rows[0]!.at.getTime();
+
+  await log.append(active.boardId, payload(1), null);
+  await sleep(200);
+  check(
+    "نوشتنِ جبرانیِ سرور «کار» حساب نمی‌شود",
+    (await activityAt()) === Date.parse(LONG_AGO),
+    new Date(await activityAt()).toISOString(),
+  );
+
+  // ⚠️ همان لحظه یک نفر دارد نامِ بورد را عوض می‌کند و ردیفش قفل است: زمان منتظر می‌مانَد، ذخیره نه.
+  const renaming = await pool.connect();
+  let waitedMs = Number.POSITIVE_INFINITY;
+  let saved: { at: number } | undefined;
+  try {
+    await renaming.query("BEGIN");
+    await renaming.query("UPDATE boards SET title = 'نامِ تازه' WHERE id = $1", [active.boardId]);
+    const from = performance.now();
+    saved = await Promise.race([
+      log.append(active.boardId, payload(2), activeUser),
+      sleep(3000).then(() => undefined),
+    ]);
+    if (saved) waitedMs = performance.now() - from;
+    check(
+      "ردیفِ قفل‌شده‌ی بورد «ذخیره شد» را نگه نمی‌دارد",
+      saved !== undefined && (await activityAt()) === Date.parse(LONG_AGO),
+      saved ? `${waitedMs.toFixed(0)}ms، در حالی که قفل هنوز باز نشده بود` : "بیش از ۳ ثانیه",
+    );
+  } finally {
+    await renaming.query("COMMIT");
+    renaming.release();
+  }
+
+  const until = performance.now() + 3000;
+  while ((await activityAt()) === Date.parse(LONG_AGO) && performance.now() < until) {
+    await sleep(20);
+  }
+  const moved = await activityAt();
+  check(
+    "تغییرِ کاربر زمانِ آخرین کار را به همان لحظه می‌بَرد",
+    saved !== undefined && Math.abs(moved - saved.at) < 3000,
+    `ذخیره ${saved ? new Date(saved.at).toISOString() : "نشد"}، بورد ${new Date(moved).toISOString()}`,
+  );
 } catch (cause) {
   // ⚠️ سنجه گزارش می‌دهد، crash نمی‌کند: شکستِ خودش باید از شکستِ چیزی که می‌سنجد جدا دیده شود.
   check("سنجه تا آخر رفت", false, String(cause));
 } finally {
-  await cleanupSeed(pool, seed);
+  for (const one of [seed, ...extra]) await cleanupSeed(pool, one);
   await pool.end();
 }
 process.stdout.write(

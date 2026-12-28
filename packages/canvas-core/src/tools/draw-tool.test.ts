@@ -75,7 +75,7 @@ describe("createDrawTool — ADR-022: یک ژست، یک تغییرِ ماندگ
 
     canvas.dispatchEvent(pointer("pointerdown", 100, 100));
     for (let i = 1; i <= 300; i += 1) {
-      canvas.dispatchEvent(pointer("pointermove", 100 + i, 100 + (i % 2)));
+      canvas.dispatchEvent(pointer("pointermove", 100 + i, 100));
     }
     canvas.dispatchEvent(pointer("pointerup", 401, 100));
 
@@ -95,6 +95,29 @@ describe("createDrawTool — ADR-022: یک ژست، یک تغییرِ ماندگ
 
     // روی صحنه‌ی محلی هم نشست (برای رندر و undo)
     expect(f.getElements()).toHaveLength(1);
+  });
+
+  it("★ پهنای خط یک‌دست است: فشارِ هر نقطه ثابت و صریح است، نه حدسِ موتور از سرعت", () => {
+    const f = fakeApi();
+    const o = fakeOutbound();
+    const { root, canvas } = makeDom();
+    const tool = createDrawTool({ api: f.api, outbound: o.outbound, authorId: "u", root });
+    tool.activate();
+
+    canvas.dispatchEvent(pointer("pointerdown", 0, 0));
+    canvas.dispatchEvent(pointer("pointermove", 200, 0));
+    canvas.dispatchEvent(pointer("pointermove", 200, 150));
+    canvas.dispatchEvent(pointer("pointerup", 200, 150));
+
+    const stroke = o.changes[0]!.upserted[0]! as unknown as {
+      points: unknown[];
+      pressures: number[];
+      simulatePressure: boolean;
+    };
+    expect(stroke.simulatePressure).toBe(false);
+    expect(stroke.pressures).toHaveLength(stroke.points.length);
+    expect(new Set(stroke.pressures).size).toBe(1);
+    expect(stroke.points.length).toBeGreaterThan(3); // گوشه و سرِ خط تکرار شده‌اند
   });
 
   it("★ کلیکِ تنها (بدون حرکت) استروک نیست — هیچ commit نمی‌شود", () => {
@@ -156,5 +179,41 @@ describe("createDrawTool — ADR-022: یک ژست، یک تغییرِ ماندگ
     const el = o.changes[0]!.upserted[0]! as unknown as { x: number; y: number };
     // جعبه‌ی احاطه از x=100..180, y=200..260 → گوشه (100,200)
     expect([el.x, el.y]).toEqual([100, 200]);
+  });
+
+  it("★ رنگ و ضخامت همان است که هنگامِ شروعِ استروک روشن بود — روی بوم، برای همتا و در پیش‌نمایش", () => {
+    const f = fakeApi();
+    const o = fakeOutbound();
+    const { root, canvas } = makeDom();
+    let pen = { color: "#e03131", width: 4 };
+    const previews: unknown[] = [];
+    const tool = createDrawTool({
+      api: f.api,
+      outbound: o.outbound,
+      authorId: "u",
+      root,
+      getPen: () => pen,
+      onLocalStroke: (_points, look) => previews.push(look),
+      ephemeralThrottleMs: 0,
+    });
+    tool.activate();
+
+    canvas.dispatchEvent(pointer("pointerdown", 0, 0));
+    pen = { color: "#1971c2", width: 1 }; // وسطِ کشیدن عوض شد؛ مالِ استروکِ بعدی است
+    canvas.dispatchEvent(pointer("pointermove", 40, 30));
+    canvas.dispatchEvent(pointer("pointerup", 80, 0));
+    expect(o.ephemeral.slice(0, -1)).toEqual([
+      expect.objectContaining({ color: "#e03131", width: 4 }),
+      expect.objectContaining({ color: "#e03131", width: 4 }),
+    ]);
+    expect(previews.slice(0, 2)).toEqual(Array(2).fill({ color: "#e03131", width: 4 }));
+
+    canvas.dispatchEvent(pointer("pointerdown", 0, 0));
+    canvas.dispatchEvent(pointer("pointermove", 40, 30));
+    canvas.dispatchEvent(pointer("pointerup", 80, 0));
+    expect(o.changes.map(({ upserted: [stroke] }) => stroke)).toMatchObject([
+      { strokeColor: "#e03131", strokeWidth: 4 },
+      { strokeColor: "#1971c2", strokeWidth: 1 },
+    ]);
   });
 });

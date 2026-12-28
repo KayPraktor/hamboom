@@ -138,7 +138,6 @@ describe("«تاریخچه…» در منوی بورد", () => {
         onRedo={noop}
         onRename={noop}
         onDelete={noop}
-        onShare={noop}
         onExport={noop}
         onHistory={onHistory}
         onClose={noop}

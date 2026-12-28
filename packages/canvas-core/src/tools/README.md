@@ -3,7 +3,8 @@
 ابزارهای تعاملی بوم — هر ابزار یک ماشین حالت روی رویدادهای اشاره‌گر.
 
 **اینجا می‌آید:** `sticky-tool.ts`, `shape-tool.ts`, `text-tool.ts`,
-`connector-tool.ts`, `draw-tool.ts`, `frame-tool.ts`, `image-tool.ts`, `comment-pin-tool.ts`.
+`connector-tool.ts`, `draw-tool.ts`, `frame-tool.ts`, `image-tool.ts`, `comment-pin-tool.ts`,
+`polygon-tool.ts` (مثلث، متوازی‌الاضلاع، شش‌ضلعی و ستاره؛ بقیه‌ی شکل‌ها ابزارِ خودِ موتورند).
 
 **قاعده‌ی ADR-022:** هر داده‌ای که «در حال شکل‌گیری» است — استروک قلم قبل از رها شدن،
 پیش‌نمایش کشیدن شکل، لیزر پوینتر — از `emitEphemeral` می‌رود و **هرگز** وارد سند نمی‌شود.

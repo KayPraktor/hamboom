@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api/client.ts";
 import { errorMessage } from "../api/error-message.ts";
+import { OfflineNotice } from "../auth/OfflineNotice.tsx";
 import "../auth/return-to.ts";
 import { useSession } from "../auth/session-context.ts";
 
@@ -60,6 +61,8 @@ function AcceptInvite({ token }: { token: string }) {
   if (status === "loading") {
     return <div className="loader">در حال بارگذاری…</div>;
   }
+
+  if (status === "offline") return <OfflineNotice />;
 
   if (status === "anonymous") {
     return (

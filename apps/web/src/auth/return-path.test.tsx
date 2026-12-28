@@ -7,11 +7,12 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SharedLinkPage } from "../board/SharedLinkPage.tsx";
+import { IndexRedirect } from "../routes/IndexRedirect.tsx";
 import { LoginPage } from "./LoginPage.tsx";
 import { RequireAuth } from "./RequireAuth.tsx";
 import { SessionProvider } from "./session.tsx";
@@ -32,6 +33,7 @@ function open(url: string) {
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: [url] }),
     routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: IndexRedirect }),
       createRoute({
         getParentRoute: () => root,
         path: "/login",
@@ -135,5 +137,36 @@ describe("رسیدن به مقصد بعد از ورود", () => {
     open("/s");
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(api.links.resolve).not.toHaveBeenCalled();
+  });
+});
+
+describe("سرور در دسترس نیست", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.auth.refresh.mockRejectedValue(new TypeError("Failed to fetch"));
+    api.me.get.mockResolvedValue({ user: { id: "u1", displayName: "سارا" }, teams: [] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const giveUp = () => act(() => vi.advanceTimersByTimeAsync(60_000));
+
+  it("★★ همین را می‌گوید و کاربر در همان نشانی می‌مانَد؛ با وصل‌شدن همان بورد باز می‌شود", async () => {
+    const router = open("/b/b1?thread=t1");
+    await giveUp();
+    expect(await screen.findByRole("alert")).toHaveTextContent("اتصال برقرار نیست");
+    expect(router.state.location.href).toBe("/b/b1?thread=t1");
+
+    api.auth.refresh.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "دوباره تلاش کن" }));
+    expect(await screen.findByText("خودِ بورد")).toBeInTheDocument();
+    expect(router.state.location.href).toBe("/b/b1?thread=t1");
+  });
+
+  it.each(["/", "/login", "/dashboard"])("%s فرمِ ورود نشان نمی‌دهد", async (url) => {
+    open(url);
+    await giveUp();
+    expect(await screen.findByRole("alert")).toHaveTextContent("اتصال برقرار نیست");
+    expect(screen.queryByLabelText("شماره‌ی موبایل")).toBeNull();
   });
 });

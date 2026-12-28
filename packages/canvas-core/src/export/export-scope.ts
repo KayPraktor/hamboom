@@ -3,6 +3,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { getKind, toExcalidraw } from "../elements/mapping";
 import { createText } from "../elements/text";
 import { createFontString, measureLineWidth } from "../text/measure";
+import { HB_FRAME_DEFAULTS } from "../theme/defaults";
 import { HB_FONT_NAME } from "../theme/tokens";
 
 /** عنصر به همان شکلی که موتور نگه می‌دارد. */
@@ -66,7 +67,7 @@ export function frameNameLabels(
     .filter((element) => getKind(element) === "frame")
     .map((frame) => {
       // نبودِ نام ⇒ همان برچسبی که خودِ بوم نشان می‌دهد.
-      const name = (frame as { name?: string | null }).name ?? "Frame";
+      const name = (frame as { name?: string | null }).name ?? HB_FRAME_DEFAULTS.name;
       const text = shorten(name, frame.width, measure);
       const label = createText({
         x: frame.x,

@@ -18,4 +18,4 @@ export type {
   RtTokenResult,
   VerifyResult,
 } from "./client.ts";
-export { SdkError } from "./errors.ts";
+export { isServerAnswer, SdkError } from "./errors.ts";

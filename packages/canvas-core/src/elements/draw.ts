@@ -68,6 +68,38 @@ export function simplifyStroke(points: StrokePoint[], epsilon = 1): StrokePoint[
   ];
 }
 
+/** سهمی از فاصله تا نقطه‌ی بعدی که موتور با هر نقطه **جا می‌مانَد** (`streamline: 0.5`ِ ثابتِ موتور ⇐ `1 - 0.575`). */
+const ENGINE_LAG = 0.425;
+
+/**
+ * هر نقطه را آن‌قدر تکرار می‌کند که مرکبِ موتور واقعاً به آن برسد: به سرِ خط تا نیم پیکسل، به بقیه تا دو (با `scale`).
+ * دو پیکسلِ گوشه‌ها عمدی است؛ دقیق‌تر که باشد منحنی چندضلعی دیده می‌شود.
+ *
+ * ★★ موتور خطِ قلم را نرم می‌کند و همیشه پشتِ نقطه‌هاست. با نقطه‌های پُرتعدادِ خودش دیده نمی‌شود، ولی بعد از
+ * {@link simplifyStroke} نقطه‌ها دورند: تا ۱۴۰۵/۱۰/۰۵ خطِ راستِ ۴۰۰ پیکسلی با برداشتنِ دست ۷۱ پیکسل کوتاه می‌شد و گوشه‌های «Z» از
+ * بین می‌رفت. چون فقط همان نقطه‌ها تکرار می‌شوند، جعبه‌ی انتخاب دست نمی‌خورد.
+ */
+export function settleStroke(points: StrokePoint[], scale = 1): StrokePoint[] {
+  return points.flatMap((point, i) => {
+    const from = points[i - 1];
+    if (!from) return [point];
+    const settled = [point];
+    const near = (i === points.length - 1 ? 0.5 : 2) * scale;
+    let gap = Math.hypot(point[0] - from[0], point[1] - from[1]) * ENGINE_LAG;
+    for (; gap > near; gap *= ENGINE_LAG) settled.push(point);
+    return settled;
+  });
+}
+
+/**
+ * فشارِ ثابتِ همه‌ی نقطه‌ها. با این عدد پهنای خط یک‌دست و درست {@link penInkWidth} است؛ حدسِ موتور از سرعت
+ * (`simulatePressure`) جای تکرارِ نقطه‌ها را لکه می‌کرد و خط با برداشتنِ دست کلفت می‌شد.
+ */
+export const PEN_PRESSURE = 0.05;
+
+/** پهنای مرکبی که از `strokeWidth` روی بوم دیده می‌شود، برای پیش‌نمایش. */
+export const penInkWidth = (strokeWidth: number): number => strokeWidth * 3;
+
 export interface CreateDrawOptions extends ElementSeedOptions {
   /** نقاط استروک در **مختصات صحنه** (مطلق). سازنده خودش نسبی‌شان می‌کند. */
   points: StrokePoint[];

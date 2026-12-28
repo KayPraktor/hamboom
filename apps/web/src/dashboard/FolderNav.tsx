@@ -1,7 +1,7 @@
 import type { Team } from "@hamboom/shared-types";
 import { useMutation } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { api } from "../api/client.ts";
 import { errorMessage } from "../api/error-message.ts";
@@ -91,8 +91,16 @@ export function FolderNav({
   onSelect: (s: Selection) => void;
 }) {
   const { teams, user } = useSession();
+  const spacesId = useId();
+  /** فقط در صفحه‌ی باریک اثر دارد؛ در صفحه‌ی پهن فضاها همیشه بازند و دکمه نیست. */
+  const [spacesOpen, setSpacesOpen] = useState(false);
+  const selectInSpaces = (next: Selection): void => {
+    onSelect(next);
+    setSpacesOpen(false);
+  };
+
   return (
-    <aside className="folder-nav" aria-label="پیمایشِ بوردها">
+    <aside className="folder-nav folder-nav--boards" aria-label="پیمایشِ بوردها">
       <nav className="folder-nav__group">
         <NavItem
           icon={IconBoards}
@@ -117,13 +125,37 @@ export function FolderNav({
         </NavItem>
       </nav>
       {teams.length > 0 && (
-        <div className="folder-nav__section">
-          <p className="folder-nav__section-label">فضاها</p>
-          {teams.map((team) => (
-            <TeamFolders key={team.id} team={team} selection={selection} onSelect={onSelect} />
-          ))}
-          <NewTeam />
-        </div>
+        <>
+          <button
+            type="button"
+            className="nav-item folder-nav__toggle"
+            aria-expanded={spacesOpen}
+            aria-controls={spacesId}
+            onClick={() => setSpacesOpen((v) => !v)}
+          >
+            <span className="nav-item__label">فضاها و فولدرها</span>
+            <span className="folder-nav__chevron" aria-hidden="true" />
+          </button>
+          <div
+            id={spacesId}
+            className={
+              spacesOpen
+                ? "folder-nav__section folder-nav__section--spaces folder-nav__section--open"
+                : "folder-nav__section folder-nav__section--spaces"
+            }
+          >
+            <p className="folder-nav__section-label">فضاها</p>
+            {teams.map((team) => (
+              <TeamFolders
+                key={team.id}
+                team={team}
+                selection={selection}
+                onSelect={selectInSpaces}
+              />
+            ))}
+            <NewTeam />
+          </div>
+        </>
       )}
       {/* ★ M6 فاز ۳ — لینکِ پنل فقط برای staff (`User.isStaff`ِ نشست). فقط راحتیِ UI: گیتِ واقعی
           `requireStaff`ِ سرور است که در هر درخواست از DB می‌خوانَد. */}

@@ -1,6 +1,8 @@
+import { isServerAnswer } from "@hamboom/sdk";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, setSessionEndedHandler } from "../api/client.ts";
+import { clearBoardPreviews } from "../board/board-previews.ts";
 import { SessionContext, type SessionStatus, type SessionValue } from "./session-context.ts";
 
 /** خبرِ خروج به تب‌های دیگرِ همین مرورگر: توکنِ حافظه‌ی آن‌ها تا چند دقیقه هنوز معتبر است. */
@@ -11,6 +13,12 @@ const SIGNED_OUT_CHANNEL = "hamboom:signed-out";
  * روی همین کامپیوتر چیزی از کاربرِ قبلی نمی‌بیند.
  */
 const leavePage = (): void => window.location.assign("/login");
+
+/** انبارِ مرورگری که جواب نمی‌دهد نباید کسی را که خارج شده در صفحه نگه دارد. */
+const CLEAR_TIMEOUT_MS = 1_000;
+
+/** فاصله‌ی تلاش‌ها وقتی سرور جواب نمی‌دهد؛ روی هم ۷ ثانیه. */
+const RETRY_WAITS_MS = [0, 1_000, 2_000, 4_000];
 
 /**
  * نگهدارنده‌ی نشست — access در حافظه‌ی `sdk`، و این فقط `user`/`teams` را برای UI
@@ -42,37 +50,56 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus("authenticated");
   };
 
-  // ⚠️ **یک‌بار** اجرا شود، نه دوبار. زیرِ StrictMode افکت دوبار صدا زده می‌شود؛
-  // اگر هر بار `refresh` بزنیم، **دو** چرخشِ توکن با یک کوکی اتفاق می‌افتد — هم
-  // هدررفت، هم ریسکِ «reuse»ِ خانواده‌ی refresh (سرور خانواده را می‌سوزاند). این
-  // ref تضمین می‌کند بازیابی فقط یک‌بار شروع شود. (ریشه هرگز واقعاً unmount نمی‌شود،
-  // پس نیازی به گاردِ «alive» نیست.)
-  const restoreStarted = useRef(false);
+  // ⚠️ **یکی در هر لحظه.** زیرِ StrictMode افکت دوبار صدا زده می‌شود؛ اگر هر بار `refresh` بزنیم، **دو** چرخشِ
+  // توکن با یک کوکی اتفاق می‌افتد و سرور خانواده‌ی refresh را می‌سوزاند. (ریشه هرگز واقعاً unmount نمی‌شود، پس
+  // نیازی به گاردِ «alive» نیست.)
+  const restoring = useRef(false);
+
+  /**
+   * بازگرداندنِ نشست از کوکیِ HttpOnly، با چند تلاش؛ با هر برگشتن به `loading` از نو.
+   *
+   * ★ فقط **جوابِ سرور** نشست را تمام می‌کند. سروری که جواب نداده درباره‌ی کاربر چیزی نگفته، و فرمِ ورود برای
+   * کسی که وارد است یعنی «از حسابت بیرون افتادی».
+   * ⚠️ مهلت عمداً ندارد: refreshی که وسطش رها شود شاید در سرور انجام شده باشد، و تلاشِ بعدی با همان کوکی
+   * «دزدی» شمرده می‌شود و نشست را می‌سوزاند (ADR-011).
+   */
   useEffect(() => {
-    if (restoreStarted.current) return;
-    restoreStarted.current = true;
-    void (async () => {
-      // بازگرداندنِ نشست از کوکیِ HttpOnly. (اگر کوکی نباشد، refresh داخلاً
-      // onSessionEnded را صدا می‌زند ولی هنوز handlerی وصل نیست — بی‌اثر.)
+    if (status !== "loading" || restoring.current) return;
+    restoring.current = true;
+    const restore = async (): Promise<void> => {
       // ⚠️ handler پیش از refreshِ اول وصل می‌شود تا علتِ ردِ همان refresh (مثلاً USER_SUSPENDED) گم نشود.
       let firstReason: { code: string } | undefined;
       setSessionEndedHandler((reason) => {
         firstReason = reason;
       });
-      const restored = await api.auth.refresh();
-      if (restored) {
+      let restored = false;
+      for (const wait of RETRY_WAITS_MS) {
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         try {
-          await loadMe();
-        } catch {
-          applyAnonymous();
+          restored ||= await api.auth.refresh();
+          if (!restored) return applyAnonymous(firstReason);
+          return await loadMe();
+        } catch (error) {
+          if (isServerAnswer(error)) return applyAnonymous(firstReason);
         }
-      } else {
-        applyAnonymous(firstReason);
       }
+      // کسی که در این فاصله با کدِ پیامکی وارد شده، وارد می‌مانَد.
+      setStatus((now) => (now === "loading" ? "offline" : now));
+    };
+    void restore().then(() => {
+      restoring.current = false;
       // حالا که وضعیتِ اولیه معلوم شد، مرگِ نشستِ بعدی را گوش بده.
       setSessionEndedHandler((reason) => applyAnonymous(reason));
-    })();
-  }, []);
+    });
+  }, [status]);
+
+  const retry = (): void => setStatus("loading");
+
+  useEffect(() => {
+    if (status !== "offline") return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [status]);
 
   useEffect(() => {
     const channel = new BroadcastChannel(SIGNED_OUT_CHANNEL);
@@ -85,8 +112,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     user,
     teams,
     establish: loadMe,
+    retry,
     signOut: async () => {
       await api.auth.logout();
+      await Promise.race([
+        clearBoardPreviews(),
+        new Promise((resolve) => setTimeout(resolve, CLEAR_TIMEOUT_MS)),
+      ]);
       const channel = new BroadcastChannel(SIGNED_OUT_CHANNEL);
       channel.postMessage(null);
       channel.close();

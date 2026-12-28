@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import { codeFromLog } from "./compose.ts";
+import { pickMoreTool } from "./panel-ui.ts";
 
 /**
  * **مسیرِ کاملِ تصویر روی باندلِ واقعی** — M6 ردیفِ ۸٫۶.
@@ -71,13 +72,16 @@ test("★★ درجِ تصویر روی بومِ باندلِ واقعی — ه�
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
   await page.getByRole("button", { name: "بوردِ جدید" }).click();
-  await page.getByRole("button", { name: /بوردِ خالی/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /بوردِ خالی/ })
+    .click();
   await expect(page).toHaveURL(/\/b\//, { timeout: 30_000 });
   await expect(page.getByRole("toolbar", { name: "ابزارها" })).toBeVisible({ timeout: 30_000 });
 
   // ── ابزارِ تصویر یک انتخابگرِ فایلِ واقعی باز می‌کند ──
   const chooser = page.waitForEvent("filechooser", { timeout: 20_000 });
-  await page.getByRole("button", { name: "تصویر" }).click();
+  await pickMoreTool(page, "تصویر");
   await (await chooser).setFiles({ name: "probe.png", mimeType: "image/png", buffer: PNG_1PX });
   // موتور بعد از انتخابِ فایل منتظرِ یک کلیک روی بوم است تا جای عنصر را بگیرد.
   await page.mouse.click(700, 450);

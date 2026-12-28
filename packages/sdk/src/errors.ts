@@ -25,3 +25,15 @@ export class SdkError extends Error {
     this.details = details;
   }
 }
+
+/**
+ * سرور واقعاً جواب داده، یا فقط به او نرسیده‌ایم؟
+ *
+ * ★ قطعیِ شبکه، ۵xx و «الان نه» (۴۰۸ و ۴۲۹) درباره‌ی خودِ کاربر چیزی نمی‌گویند. اگر «جواب» شمرده شوند، یک
+ * قطعیِ کوتاه کسی را که وارد شده به صفحه‌ی ورود می‌فرستد.
+ */
+export function isServerAnswer(error: unknown): error is SdkError {
+  return (
+    error instanceof SdkError && error.status < 500 && error.status !== 408 && error.status !== 429
+  );
+}
