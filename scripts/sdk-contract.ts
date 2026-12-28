@@ -1453,6 +1453,58 @@ async function main(): Promise<void> {
     if (got !== [reused, "401 UNAUTHORIZED", reused, "401 UNAUTHORIZED"].join(" | ")) throw new Error(got);
   });
 
+  // ── ★★ فهرستِ بورد صفحه‌صفحه: بوردِ پنجاه‌ویکم هم پیدا می‌شود، در فهرستِ زنده و در سطل ──
+  //
+  // ⚠️ ۱۲۰ بورد در ۴۰ میکروثانیه، هر سه تا دقیقاً هم‌زمان: cursorی که به میلی‌ثانیه گرد شود یا فقط زمان را ببیند،
+  //   روی مرزِ صفحه بورد جا می‌اندازد یا دو بار می‌دهد. ردیف‌ها مستقیم نوشته می‌شوند تا سقفِ پلن در کار نباشد.
+  const pagedTag = `صفحه‌بندی ${randomUUID()}`;
+  await app.db.query(
+    `INSERT INTO boards (id, team_id, created_by, title, last_activity_at)
+     SELECT gen_random_uuid(), t.id, $1, $2 || ' ' || n, now() - (n / 3) * interval '1 microsecond'
+       FROM generate_series(1, 120) n,
+            (SELECT id FROM teams WHERE owner_user_id = $1 AND deleted_at IS NULL LIMIT 1) t`,
+    [seenUserId, pagedTag],
+  );
+  const allPages = async (filter: { q?: string; trashed?: boolean }) => {
+    const sizes: number[] = [];
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await sdk.boards.list({ ...filter, cursor });
+      sizes.push(page.boards.length);
+      ids.push(...page.boards.map((b) => b.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined && sizes.length < 50);
+    return { sizes: sizes.join("+"), ids };
+  };
+  const expected = (
+    await app.db.query<{ id: string }>(
+      "SELECT id FROM boards WHERE title LIKE $1 || '%' ORDER BY last_activity_at DESC, id DESC",
+      [pagedTag],
+    )
+  ).rows.map((r) => r.id);
+  const paged = await allPages({ q: pagedTag });
+  const unfiltered = await allPages({});
+  // صفحه‌ی آخرِ دقیقاً پُر: نباید دکمه‌ی «بیشتر»ی بسازد که چیزی پشتش نیست.
+  await app.db.query("UPDATE boards SET deleted_at = now() WHERE id = ANY($1)", [expected.slice(0, 100)]);
+  const inTrash = await allPages({ q: pagedTag, trashed: true });
+  const badCursor = await app.inject({
+    method: "GET",
+    url: "/boards?cursor=not-a-cursor",
+    headers: { authorization: `Bearer ${sdk.getAccessToken()!}` },
+  });
+  await app.db.query("DELETE FROM boards WHERE title LIKE $1 || '%'", [pagedTag]);
+  check("64) ★★ GET /boards صفحه‌صفحه: هر بورد دقیقاً یک بار و به ترتیب، در فهرست و سطل · cursorِ خراب ⇒ ۴۰۰", () => {
+    if (paged.sizes !== "50+50+20") throw new Error(`صفحه‌ها: ${paged.sizes}`);
+    if (paged.ids.join() !== expected.join()) throw new Error("ترتیب یا خودِ بوردها با دیتابیس یکی نیست");
+    const seen = unfiltered.ids.filter((id) => expected.includes(id));
+    if (seen.join() !== expected.join()) throw new Error(`بی‌فیلتر ${seen.length} از ۱۲۰`);
+    if (new Set(unfiltered.ids).size !== unfiltered.ids.length) throw new Error("بوردِ تکراری");
+    if (inTrash.sizes !== "50+50") throw new Error(`سطل: ${inTrash.sizes}`);
+    if (inTrash.ids.join() !== expected.slice(0, 100).join()) throw new Error("ترتیبِ سطل");
+    if (badCursor.statusCode !== 400) throw new Error(`cursorِ خراب: ${badCursor.statusCode}`);
+  });
+
   // ── ★★ ۵۰–۵۵: کارت‌به‌کارت ([ADR-070](../ARCHITECTURE_DECISIONS.md#adr-070)) ──
   //    (۵۳ تا ۵۵ از بازبینیِ خصمانه‌ی ۹٫۴ آمدند؛ ۵۳ و ۵۴ **پیش از** ۵۲ اجرا می‌شوند — ردیف باید هنوز `pending` باشد.)
   //

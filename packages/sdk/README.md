@@ -18,7 +18,7 @@ const api = createClient({
 
 await api.auth.requestOtp({ phone });
 const { accessToken } = await api.auth.verifyOtp({ phone, code });   // access در حافظه می‌نشیند
-const { boards } = await api.boards.list();
+const { boards, nextCursor } = await api.boards.list();              // ۵۰ تا؛ بقیه با { cursor: nextCursor }
 const board = await api.boards.create({ title: "بوردِ من" });
 const { token } = await api.boards.rtToken(board.id);                // برای اتصالِ realtime
 ```

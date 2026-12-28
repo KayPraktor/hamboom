@@ -250,12 +250,19 @@ describe("createClient", () => {
         return Promise.resolve(json(200, { boards: [] }));
       },
     });
-    await client.boards.list({ q: "سلام", folderId: "f1", favorite: true, trashed: true });
+    await client.boards.list({
+      q: "سلام",
+      folderId: "f1",
+      favorite: true,
+      trashed: true,
+      cursor: "c1",
+    });
     const u = new URL(seenUrl);
     expect(u.searchParams.get("q")).toBe("سلام");
     expect(u.searchParams.get("folderId")).toBe("f1");
     expect(u.searchParams.get("favorite")).toBe("true");
     expect(u.searchParams.get("trashed")).toBe("true");
+    expect(u.searchParams.get("cursor")).toBe("c1");
   });
 
   it("verifyOtp توکن را در حافظه ذخیره می‌کند", async () => {

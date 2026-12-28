@@ -7,7 +7,7 @@ import { errorMessage } from "../api/error-message.ts";
 import { BoardCardMenu } from "./BoardCardMenu.tsx";
 import { BoardThumb } from "./BoardThumb.tsx";
 import type { BoardsFilter } from "./boards-queries.ts";
-import { useBoards, useRestoreBoard, useToggleFavorite } from "./boards-queries.ts";
+import { useBoards, useMoreBoards, useRestoreBoard, useToggleFavorite } from "./boards-queries.ts";
 import { FolderNav } from "./FolderNav.tsx";
 import { NewBoardDialog } from "./NewBoardDialog.tsx";
 import { QuickStart } from "./QuickStart.tsx";
@@ -34,6 +34,7 @@ export function DashboardPage() {
   };
 
   const boards = useBoards(filter);
+  const more = useMoreBoards(boards);
   const [gallery, setGallery] = useState<{ teamId: string } | null>(null);
   const navigate = useNavigate();
   const openBoard = (boardId: string) => void navigate({ to: "/b/$boardId", params: { boardId } });
@@ -81,22 +82,41 @@ export function DashboardPage() {
 
         {boards.isPending ? (
           <div className="loader">در حال بارگذاری…</div>
-        ) : boards.isError ? (
+        ) : boards.isLoadingError ? (
           <p className="field-error" role="alert">
             {errorMessage(boards.error)}
           </p>
-        ) : boards.data.length === 0 ? (
-          <EmptyState selection={selection} searching={searching} />
         ) : (
-          <ul className="board-grid">
-            {boards.data.map((board) =>
-              trash ? (
-                <TrashCard key={board.id} board={board} />
-              ) : (
-                <BoardCard key={board.id} board={board} />
-              ),
+          <>
+            {boards.data.length === 0 ? (
+              <EmptyState selection={selection} searching={searching} />
+            ) : (
+              <ul className="board-grid">
+                {boards.data.map((board) =>
+                  trash ? (
+                    <TrashCard key={board.id} board={board} />
+                  ) : (
+                    <BoardCard key={board.id} board={board} />
+                  ),
+                )}
+              </ul>
             )}
-          </ul>
+            {boards.isError && (
+              <p className="field-error" role="alert">
+                {errorMessage(boards.error)}
+              </p>
+            )}
+            {boards.hasNextPage && (
+              <button
+                type="button"
+                className="btn btn--ghost dashboard__more"
+                disabled={more.isPending}
+                onClick={() => more.mutate()}
+              >
+                {more.isPending ? "در حال بارگذاری…" : "نمایشِ بوردهای بیشتر"}
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

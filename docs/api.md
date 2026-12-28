@@ -59,7 +59,7 @@
 | متد | مسیر | احراز | توضیح |
 |---|---|---|---|
 | GET | `/templates` | عمومی | فهرستِ قالب‌های آماده (عمومی) |
-| GET | `/boards` | 🔒 bearer | لیست/جستجوی pg_trgm/فولدر/favorite |
+| GET | `/boards` | 🔒 bearer | لیست/جستجوی pg_trgm/فولدر/favorite؛ صفحه‌بندی با `limit` و `cursor` |
 | POST | `/boards` | 🔒 bearer | ساختِ بورد؛ با `templateId` از یک قالب |
 | GET | `/boards/{id}` | 🔒 bearer | متادیتای بورد + myRole |
 | PATCH | `/boards/{id}` | 🔒 bearer | ویرایشِ بورد (editor+) |

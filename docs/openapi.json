@@ -3286,7 +3286,7 @@
         "tags": [
           "boards"
         ],
-        "summary": "لیست/جستجوی pg_trgm/فولدر/favorite",
+        "summary": "لیست/جستجوی pg_trgm/فولدر/favorite؛ صفحه‌بندی با `limit` و `cursor`",
         "security": [
           {
             "bearerAuth": []

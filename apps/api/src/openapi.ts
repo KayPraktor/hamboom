@@ -360,7 +360,12 @@ const ROUTES: RouteDoc[] = [
     public: true,
     ok: { schema: "Template" },
   },
-  { method: "get", path: "/boards", tag: "boards", summary: "لیست/جستجوی pg_trgm/فولدر/favorite" },
+  {
+    method: "get",
+    path: "/boards",
+    tag: "boards",
+    summary: "لیست/جستجوی pg_trgm/فولدر/favorite؛ صفحه‌بندی با `limit` و `cursor`",
+  },
   {
     method: "post",
     path: "/boards",

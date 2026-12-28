@@ -6,6 +6,7 @@ import {
   type SubscriptionRow,
 } from "../dto.ts";
 import type { Executor } from "../plugins/db.ts";
+import { decodeTimeCursor, encodeTimeCursor } from "../time-cursor.ts";
 
 /**
  * خواندنِ پرداخت‌ها برای پنل — M6 فاز ۶٫۱ ([ADR-068](../../../../ARCHITECTURE_DECISIONS.md#adr-068)).
@@ -15,8 +16,8 @@ import type { Executor } from "../plugins/db.ts";
  * **آن** پرداخت چه می‌بیند». هر جهش (verify، expire، refund، sweep) در `services/billing.ts`/`reconcile.ts`
  * است، نه این فایل — یک مسیرِ فعال‌سازی، یک مسیرِ استرداد.
  *
- * ★ **صفحه‌بندیِ keyset** روی `(requested_at DESC, id DESC)` — همان الگوی `audit-log.ts`؛ cursor =
- * `base64url("<requested_at::text>|<id>")`. ⚠️ **متنِ خودِ Postgres، نه `Date.toISOString()`:** ستون
+ * ★ **صفحه‌بندیِ keyset** روی `(requested_at DESC, id DESC)` — همان الگوی `audit-log.ts`؛ cursor در
+ * [`time-cursor.ts`](../time-cursor.ts). ⚠️ **متنِ خودِ Postgres، نه `Date.toISOString()`:** ستون
  * میکروثانیه دارد و `Date` میلی‌ثانیه؛ cursorِ بریده‌شده به ms ردیفی را که در همان میلی‌ثانیه (دو checkoutِ
  * هم‌زمان روی دو نود، seedِ یک‌دستوری) نوشته شده **بینِ دو صفحه گم می‌کند** (یافته‌ی منتقدِ فاز ۶؛ `audit-log.ts`
  * همان اصلاح را گرفت). با فیلترِ تیم روی `payments_team_idx` (۰۰۰۸) می‌نشیند؛ بی‌فیلتر روی
@@ -108,29 +109,6 @@ export interface AdminPaymentFilter {
   cursor?: string;
 }
 
-export function encodePaymentCursor(requestedAtText: string, id: string): string {
-  return Buffer.from(`${requestedAtText}|${id}`, "utf8").toString("base64url");
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** `null` = cursorِ خراب ⇒ ۴۰۰ (همان قاعده‌ی audit: سکوت یعنی صفحه‌ی تکراری). */
-export function decodePaymentCursor(cursor: string): { requestedAt: string; id: string } | null {
-  let text: string;
-  try {
-    text = Buffer.from(cursor, "base64url").toString("utf8");
-  } catch {
-    return null;
-  }
-  const sep = text.lastIndexOf("|");
-  if (sep <= 0) return null;
-  const requestedAt = text.slice(0, sep);
-  const id = text.slice(sep + 1);
-  // ★ متن به `::timestamptz` داده می‌شود؛ این‌جا فقط شکلِ کلی سنجیده می‌شود تا cursorِ خراب ۴۰۰ بگیرد نه ۵۰۰.
-  if (Number.isNaN(Date.parse(requestedAt)) || !UUID_RE.test(id)) return null;
-  return { requestedAt, id };
-}
-
 export class InvalidPaymentCursorError extends Error {
   constructor() {
     super("cursor نامعتبر است.");
@@ -151,9 +129,9 @@ export function buildPaymentQuery(filter: AdminPaymentFilter): { text: string; p
   if (filter.authority !== undefined) add("p.authority LIKE ?", `${escapeLike(filter.authority)}%`);
   if (filter.status !== undefined) add("p.status = ?", filter.status);
   if (filter.cursor !== undefined) {
-    const c = decodePaymentCursor(filter.cursor);
+    const c = decodeTimeCursor(filter.cursor);
     if (c === null) throw new InvalidPaymentCursorError();
-    params.push(c.requestedAt, c.id);
+    params.push(c.at, c.id);
     where.push(
       `(p.requested_at, p.id) < ($${String(params.length - 1)}::timestamptz, $${String(params.length)}::uuid)`,
     );
@@ -181,7 +159,7 @@ export async function listPayments(
   const last = page[page.length - 1];
   const nextCursor =
     rows.length > filter.limit && last !== undefined
-      ? encodePaymentCursor(last.requested_at_cursor, last.id)
+      ? encodeTimeCursor(last.requested_at_cursor, last.id)
       : null;
   return { rows: page, nextCursor };
 }

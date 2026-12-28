@@ -1,5 +1,5 @@
 import type { BoardSummary, CreateBoardBody, Template } from "@hamboom/shared-types";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
 import { boardPreviewKey, readBoardPreview } from "../board/board-previews.ts";
@@ -16,13 +16,31 @@ export interface BoardsFilter {
 const boardsKey = (filter: BoardsFilter) => ["boards", filter] as const;
 
 export function useBoards(filter: BoardsFilter) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: boardsKey(filter),
-    queryFn: () => api.boards.list(filter),
-    select: (data): BoardSummary[] => data.boards,
+    queryFn: ({ pageParam }) => api.boards.list({ ...filter, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: (data): BoardSummary[] => data.pages.flatMap((page) => page.boards),
     // ★ ترتیبِ فهرست با هر کاری روی هر بورد عوض می‌شود، و کسی که از بورد برمی‌گردد همان لحظه انتظارش را دارد: کشِ
     //   نیم‌دقیقه‌ایِ اپ فقط تا رسیدنِ پاسخِ تازه نشان داده می‌شود.
     staleTime: 0,
+  });
+}
+
+/**
+ * «بیشتر». ★ اول همان صفحه‌ها تازه می‌شوند: بوردی که همکار همین حالا رویش کار کرده از صفحه‌ی بعد به بالای فهرست
+ * رفته، و بی این نه در صفحه‌های کهنه‌ی روی نمایشگر بود و نه در صفحه‌ی بعد.
+ */
+export function useMoreBoards({
+  refetch,
+  fetchNextPage,
+}: Pick<ReturnType<typeof useBoards>, "refetch" | "fetchNextPage">) {
+  return useMutation({
+    mutationFn: async () => {
+      const { isError } = await refetch();
+      if (!isError) await fetchNextPage();
+    },
   });
 }
 

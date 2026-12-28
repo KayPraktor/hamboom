@@ -157,6 +157,64 @@ describe("نوارِ شروع در صفحه‌ی اول", () => {
   });
 });
 
+describe("بیشتر از یک صفحه بورد", () => {
+  const [a, b, c] = ["الف", "ب", "پ"].map((title) => board({ id: title, title }));
+  const titles = () =>
+    [...document.querySelectorAll(".board-card__title")].map((el) => el.textContent);
+  const more = () => screen.queryByRole("button", { name: "نمایشِ بوردهای بیشتر" });
+  /** پاسخِ سرور از روی cursor؛ کلیدِ خالی یعنی صفحه‌ی اول. */
+  const serve = (pages: Record<string, { boards: BoardSummary[]; nextCursor: string | null }>) =>
+    api.boards.list.mockImplementation(({ cursor = "" }: { cursor?: string }) =>
+      Promise.resolve(pages[cursor]),
+    );
+
+  it("بقیه با دکمه می‌آیند و دکمه در پایان می‌رود، با همان جستجو", async () => {
+    serve({
+      "": { boards: [a!, b!], nextCursor: "c1" },
+      c1: { boards: [c!], nextCursor: null },
+    });
+    const { user } = open();
+    await user.type(await screen.findByLabelText("جستجوی بورد"), "x");
+    await vi.waitFor(() => expect(titles()).toEqual(["الف", "ب"]));
+    await user.click(more()!);
+    await vi.waitFor(() => expect(titles()).toEqual(["الف", "ب", "پ"]));
+    expect(more()).toBeNull();
+    expect(api.boards.list).toHaveBeenLastCalledWith({ q: "x", cursor: "c1" });
+  });
+
+  it("وقتی همه‌ی بوردها دیده می‌شوند دکمه‌ای نیست", async () => {
+    serve({ "": { boards: [a!], nextCursor: null } });
+    open();
+    await vi.waitFor(() => expect(titles()).toEqual(["الف"]));
+    expect(more()).toBeNull();
+  });
+
+  it("★ بوردی که بعد از باز شدنِ صفحه بالا رفته با «بیشتر» گم نمی‌شود", async () => {
+    serve({ "": { boards: [a!], nextCursor: "c1" } });
+    const { user } = open();
+    await vi.waitFor(() => expect(titles()).toEqual(["الف"]));
+    // همکار روی «پ» کار کرده: از صفحه‌ی دوم به بالای صفحه‌ی اول رفته.
+    serve({
+      "": { boards: [c!, a!], nextCursor: "c2" },
+      c1: { boards: [b!], nextCursor: null },
+      c2: { boards: [b!], nextCursor: null },
+    });
+    await user.click(more()!);
+    await vi.waitFor(() => expect(titles()).toEqual(["پ", "الف", "ب"]));
+  });
+
+  it("اگر بقیه نیامدند، بوردهای روی صفحه می‌مانند و دلیل زیرشان است", async () => {
+    serve({ "": { boards: [a!], nextCursor: "c1" } });
+    const { user } = open();
+    await vi.waitFor(() => expect(titles()).toEqual(["الف"]));
+    api.boards.list.mockRejectedValue(new SdkError(503, "INTERNAL", "سرور در دسترس نیست."));
+    await user.click(more()!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("سرور در دسترس نیست.");
+    expect(titles()).toEqual(["الف"]);
+    expect(more()).toBeEnabled();
+  });
+});
+
 describe("کارتِ بورد", () => {
   const card = async (title: string) =>
     (await screen.findByText(title)).closest<HTMLElement>(".board-card")!;

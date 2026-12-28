@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildPaymentQuery,
-  decodePaymentCursor,
-  encodePaymentCursor,
   expireBlockedReason,
   InvalidPaymentCursorError,
   listPayments,
   readPaymentDetail,
 } from "./admin-payments.ts";
+import { decodeTimeCursor, encodeTimeCursor } from "../time-cursor.ts";
 
 /**
  * پرداخت‌ها در پنل — M6 فاز ۶٫۱. بخش‌های **خالص**: شکلِ SQL، cursor، و نردبانِ انقضای دستی. رفتارِ واقعی روی PG
@@ -39,16 +38,16 @@ describe("buildPaymentQuery — SQL خالص", () => {
   });
   it("cursor: متنِ میکروثانیه‌ایِ PG (نه Date) و تاپلِ (requested_at, id) < ($n::timestamptz, $n+1::uuid)؛ خراب ⇒ خطا", () => {
     const at = "2026-09-18 10:00:00.123456+00";
-    const cursor = encodePaymentCursor(at, ID);
-    expect(decodePaymentCursor(cursor)).toEqual({ requestedAt: at, id: ID });
+    const cursor = encodeTimeCursor(at, ID);
+    expect(decodeTimeCursor(cursor)).toEqual({ at, id: ID });
     const q = buildPaymentQuery({ limit: 2, cursor });
     expect(q.text).toContain("(p.requested_at, p.id) < ($1::timestamptz, $2::uuid)");
     expect(q.params).toEqual([at, ID, 3]);
     expect(() => buildPaymentQuery({ limit: 2, cursor: "not-a-cursor" })).toThrow(
       InvalidPaymentCursorError,
     );
-    expect(decodePaymentCursor(Buffer.from("2026-09-18T10:00:00Z|nope").toString("base64url"))).toBeNull();
-    expect(decodePaymentCursor(Buffer.from(`garbage|${ID}`).toString("base64url"))).toBeNull();
+    expect(decodeTimeCursor(Buffer.from("2026-09-18T10:00:00Z|nope").toString("base64url"))).toBeNull();
+    expect(decodeTimeCursor(Buffer.from(`garbage|${ID}`).toString("base64url"))).toBeNull();
   });
 });
 
@@ -62,7 +61,7 @@ describe("listPayments / readPaymentDetail روی dbِ دروغین", () => {
     const db = { query: () => Promise.resolve({ rows: [row(3), row(2), row(1)] }) };
     const page = await listPayments(db as never, { limit: 2 });
     expect(page.rows).toHaveLength(2);
-    expect(page.nextCursor).toBe(encodePaymentCursor("1970-01-01 00:00:02.000001+00", row(2).id));
+    expect(page.nextCursor).toBe(encodeTimeCursor("1970-01-01 00:00:02.000001+00", row(2).id));
   });
   it("کمتر از limit ⇒ nextCursor null", async () => {
     const db = { query: () => Promise.resolve({ rows: [row(1)] }) };

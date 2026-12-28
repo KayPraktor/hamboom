@@ -356,7 +356,10 @@ export function createClient(options: ClientOptions) {
         favorite?: boolean;
         /** `true` → سطلِ بازیافت (بوردهای حذف‌شده‌ی مالک)، به‌جای بوردهای زنده. */
         trashed?: boolean;
-      }): Promise<{ boards: BoardSummary[] }> => request("GET", "/boards", { query }),
+        /** `nextCursor`ِ صفحه‌ی قبل؛ بی آن، صفحه‌ی اول. */
+        cursor?: string;
+      }): Promise<{ boards: BoardSummary[]; nextCursor: string | null }> =>
+        request("GET", "/boards", { query }),
       create: (body: CreateBoardBody): Promise<Board> => request("POST", "/boards", { body }),
       get: (id: string): Promise<Board> => request("GET", `/boards/${id}`),
       update: (id: string, body: PatchBoardBody): Promise<Board> =>

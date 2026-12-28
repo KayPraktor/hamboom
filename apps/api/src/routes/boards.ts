@@ -1,6 +1,12 @@
 import { effectiveBoardRole, signRtToken } from "@hamboom/auth-core";
 import { createPgBoardAccessReader } from "@hamboom/board-access-db";
-import type { BoardAccessMode, BoardRole, BoardSummary, TeamRole } from "@hamboom/shared-types";
+import {
+  pageQuery,
+  type BoardAccessMode,
+  type BoardRole,
+  type BoardSummary,
+  type TeamRole,
+} from "@hamboom/shared-types";
 import type { ObjectStore } from "@hamboom/storage";
 import type { FastifyInstance, preHandlerHookHandler } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -26,6 +32,7 @@ import {
 } from "../services/boards.ts";
 import { readBoardContent, readTemplate, writeBoardContent } from "../services/board-copy.ts";
 import { assertQuota } from "../services/quota.ts";
+import { decodeTimeCursor, encodeTimeCursor } from "../time-cursor.ts";
 
 export interface BoardRouteDeps {
   pool: pg.Pool;
@@ -47,7 +54,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps): void {
   // ── لیستِ بوردهای در دسترسِ کاربر ───────────────────────────────────
   // ★ همان گیتینگِ effectiveBoardRole: مالک · عضوِ مستقیمِ بورد · عضوِ تیم فقط اگر access_mode='team'.
-  //   (جستجوی pg_trgm و صفحه‌بندیِ cursor: گامِ بعد.)
+  // ★ صفحه‌به‌صفحه (PLAN §۵): `nextCursor` یعنی بوردهای دیگری هم هست. ترتیب با هر کار عوض می‌شود، پس فهرستِ کامل را
+  //   فقط کسی دارد که همه‌ی صفحه‌ها را پشتِ هم گرفته باشد.
   app.get("/boards", { preHandler: deps.requireAuth }, async (req) => {
     const sub = requireSub(req);
     const query = req.query as {
@@ -59,6 +67,7 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     // ★ سطلِ بازیافت: تنها راهِ *لیست‌کردنِ* بوردهای حذف‌شده. فقط بوردهایی که کاربر
     //   می‌تواند بازیابی کند (مالک) — همان تعریفِ مالکیتِ `assertDeletedBoardOwner`.
     const trashed = query.trashed === "true";
+    const { limit, cursor } = parseBody(pageQuery, req.query);
 
     const params: unknown[] = [sub];
     const filters: string[] = [];
@@ -71,6 +80,15 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
       params.push(query.folderId);
       filters.push(`b.folder_id = $${params.length}`);
     }
+    if (cursor !== undefined) {
+      const after = decodeTimeCursor(cursor);
+      if (after === null) throw new HttpError(400, "VALIDATION_ERROR", "cursor نامعتبر است.");
+      params.push(after.at, after.id);
+      filters.push(
+        `(b.last_activity_at, b.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+      );
+    }
+    params.push(limit + 1); // یکی بیشتر، فقط برای «باز هم هست؟»
     // ?favorite=true → فقط نشان‌شده‌ها (JOINِ داخلی)؛ وگرنه همه، با پرچمِ is_favorite.
     const favoriteJoin =
       query.favorite === "true"
@@ -95,9 +113,11 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
         direct_role: BoardRole | null;
         team_role: TeamRole | null;
         has_valid_link: boolean;
+        activity_cursor: string;
       }
     >(
       `SELECT DISTINCT b.id, b.title, b.folder_id, b.last_activity_at,
+              b.last_activity_at::text AS activity_cursor,
               (fav.board_id IS NOT NULL) AS is_favorite,
               b.access_mode, (b.created_by = $1) AS is_board_owner, u.is_staff, u.status AS user_status,
               bm.role AS direct_role, tm.role AS team_role,
@@ -112,11 +132,13 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
         WHERE ${deletionPredicate}
           AND ${accessPredicate}
           ${filters.length > 0 ? `AND ${filters.join(" AND ")}` : ""}
-        ORDER BY b.last_activity_at DESC
-        LIMIT 50`,
+        ORDER BY b.last_activity_at DESC, b.id DESC
+        LIMIT $${params.length}`,
       params,
     );
-    const boards = rows
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const boards = page
       .map((r) => {
         // در سطل همه مالک‌اند (گیتِ owner بالا)؛ نقشِ 'owner' بدونِ کوئریِ اضافه.
         const role: BoardRole | null = trashed
@@ -133,7 +155,9 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
         return role === null ? null : toBoardSummary(r, role);
       })
       .filter((b): b is BoardSummary => b !== null);
-    return { boards };
+    const nextCursor =
+      rows.length > limit && last ? encodeTimeCursor(last.activity_cursor, last.id) : null;
+    return { boards, nextCursor };
   });
 
   // ── ساختِ بورد (editor+ در تیم) ─────────────────────────────────────
