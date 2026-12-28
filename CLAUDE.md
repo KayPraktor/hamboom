@@ -8,7 +8,7 @@
 | فایل | چه چیزی دارد |
 |---|---|
 | [PLAN.md](PLAN.md) | ساختار مونوریپو، قرارداد API، schema دیتابیس، مدل Yjs، شرح ۶ ماژول |
-| [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) | ۸۰ تصمیم فنی با دلیل. **تغییر هر کدام نیاز به تایید مالک دارد.** |
+| [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) | ۸۱ تصمیم فنی با دلیل. **تغییر هر کدام نیاز به تایید مالک دارد.** |
 | ★★★ [docs/launch-handoff.md](docs/launch-handoff.md) | **نقطه‌ی ورودِ امروز** — چه بخریم و کِی، چک‌لیستِ روزِ استقرار، آنچه فقط روی سرورِ واقعی معلوم می‌شود، راهِ تا اولین پول، و هر چیزی که باز است |
 | ★★ [TODO-M7-completion.md](TODO-M7-completion.md) · [PROGRESS-M7-completion.md](PROGRESS-M7-completion.md) | **آخرین ماژول: M7 (تکمیلِ محصول، بدونِ سرور)، تمام** — خروجی، قالب، تاریخچه، کامنت؛ ده یافته‌ی F-1…F-10، یازده تصمیمِ مرزی، فازهای ۰–۸ |
 | [TODO-M6-admin.md](TODO-M6-admin.md) · [PROGRESS-M6-admin.md](PROGRESS-M6-admin.md) | بایگانیِ M6 (`admin`، تمام‌شده ۱۴۰۵/۰۷/۱۹) — دوازده تصمیمِ مرزیِ تاییدشده، ADR-065…069، فازهای ۰–۹ با معیارِ پذیرش؛ دفترِ کار |
@@ -68,7 +68,7 @@ pnpm db:up            # postgres + redis + minio — ★ ایمیجِ minio با
 pnpm db:migrate       # infra/sql/migrations سپس apps/api/migrations — یک رانر، گیت checksum (M3 گام ۵٫۱)
 pnpm db:smoke         # نوشتن/خواندن واقعی: bytea، ایندکس یکتا، snapshot
 pnpm db:fk-test       # ★ M3: رفتارِ واقعیِ CASCADE/SET NULL + اتمیک‌بودنِ تراکنش روی Postgresِ زنده (بعد از migrate)
-pnpm db:store-test    # ★ M3 گام ۵٫۲: conformanceِ PG↔memoryِ SessionStore/OtpStore + اتمیک‌بودنِ دو-چرخشِ همزمان (FOR UPDATE)
+pnpm db:store-test    # ★ M3 گام ۵٫۲: conformanceِ PG↔memoryِ SessionStore/OtpStore + ده چرخشِ همزمان ⇒ یک توکن (FOR UPDATE، ADR-081)
 pnpm db:down
 
 # ★ سنجه‌های زیرساختِ واقعی (بیرون از pnpm verify — دیتابیسِ زنده لازم دارند)
@@ -101,7 +101,7 @@ pnpm billing:probe-reconcile # ★★ فاز ۷: ۹ چک — callbackِ گم‌�
 pnpm billing:transfer        # ★★ M6/ADR-070: ۱۰ چک — دو تاییدِ هم‌زمان، ردیفِ ادعاشده هرگز **خودکار** باطل نمی‌شود،
 #   بازپخشِ شماره‌ی مرجع (پیش‌چک **و** ایندکسِ یکتا، جدا)، مبلغِ ناهم‌خوان، شکستِ ممیزی، فیلترِ درگاه
 #   چکِ ۹: ردیف‌های ادعاشده جای بقیه را در دسته‌ی sweep نمی‌گیرند · چکِ ۱۰: مسابقه‌های «ردِ ادعا» با هم‌پوشانیِ اجباری (ADR-075)
-pnpm sdk:contract            # ★★ ۶۲ چک روی `buildApp()`ِ واقعی + PGِ زنده — هر پاسخ همان DTO، ممیزیِ هم‌تراکنش، ۴۲۸،
+pnpm sdk:contract            # ★★ ۶۳ چک روی `buildApp()`ِ واقعی + PGِ زنده — هر پاسخ همان DTO، ممیزیِ هم‌تراکنش، ۴۲۸،
 #   چکِ ۵۳: «ردِ ادعا» — ۴۲۸، شماره‌ی کهنه ⇒ ۴۰۹، و بعدش ردیف واقعاً بسته می‌شود
 pnpm billing:refund          # ★★ M6 فاز ۶: ۱۱ چک — استرداد↔تسویه‌ی هم‌زمان، بازگشتِ دوره‌ی تمدید، zarinpal ⇒ REFUND_UNAVAILABLE بدونِ fetch
 pnpm billing:reconcile       # ★ ابزارِ اپراتور (نه سنجه): همان کدِ پلاگین، دستی

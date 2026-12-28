@@ -221,7 +221,7 @@ export function createClient(options: ClientOptions) {
     }
   }
 
-  /** ⚠️ هرگز دو تا با هم: کوکی یک‌بارمصرف است و سرور دومی را دزدی می‌شمارد (ADR-011). */
+  /** ⚠️ هرگز دو تا با هم: کوکی یک‌بارمصرف است و سرور دومی را فقط در مهلتِ کوتاهی می‌پذیرد (ADR-081). */
   function refreshOnce(): Promise<boolean> {
     refreshing ??= doRefresh().finally(() => {
       refreshing = null;

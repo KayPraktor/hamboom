@@ -1424,6 +1424,35 @@ async function main(): Promise<void> {
     if (got !== "left=200 replay=401 again=200 empty=200 other=200") throw new Error(got);
   });
 
+  // ── ADR-081 — توکنِ قبلی در مهلت همان توکنِ تازه را می‌گیرد؛ بعد از مصرفِ توکنِ تازه یا بعد از مهلت، دزدی است ──
+  const reuse = async (token: string): Promise<string> => {
+    const res = await app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken: token } });
+    if (res.statusCode === 200) return "200";
+    const cleared = /refresh_token=;/.test(String(res.headers["set-cookie"] ?? ""));
+    return `${String(res.statusCode)} ${res.json<{ error: { code: string } }>().error.code}${cleared ? " کوکی‌پاک" : ""}`;
+  };
+  const lostReply = await signIn();
+  const fresh = await refreshOnce(lostReply);
+  const givenBack = await refreshOnce(lostReply);
+  const afterFresh = await refreshOnce(givenBack);
+  const theft = await reuse(lostReply); // توکنِ تازه مصرف شده ⇒ جواب رسیده بود
+  const burned = await reuse(afterFresh);
+
+  const slow = await signIn();
+  const slowFresh = await refreshOnce(slow);
+  await app.db.query(
+    "UPDATE auth_sessions SET rotated_at = now() - interval '1 minute' WHERE user_id = $1 AND rotated_at IS NOT NULL",
+    [seenUserId],
+  );
+  const tooLate = await reuse(slow);
+  const burnedToo = await reuse(slowFresh);
+  check("63) ★★ جوابِ گم‌شده: توکنِ قبلی همان توکنِ تازه را می‌گیرد · بعد از مصرف یا مهلت ⇒ ۴۰۱ TOKEN_REUSED و کلِ نشست می‌سوزد", () => {
+    if (givenBack !== fresh) throw new Error("توکنِ دیگری ساخته شد");
+    const got = [theft, burned, tooLate, burnedToo].join(" | ");
+    const reused = "401 TOKEN_REUSED کوکی‌پاک";
+    if (got !== [reused, "401 UNAUTHORIZED", reused, "401 UNAUTHORIZED"].join(" | ")) throw new Error(got);
+  });
+
   // ── ★★ ۵۰–۵۵: کارت‌به‌کارت ([ADR-070](../ARCHITECTURE_DECISIONS.md#adr-070)) ──
   //    (۵۳ تا ۵۵ از بازبینیِ خصمانه‌ی ۹٫۴ آمدند؛ ۵۳ و ۵۴ **پیش از** ۵۲ اجرا می‌شوند — ردیف باید هنوز `pending` باشد.)
   //

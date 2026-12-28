@@ -7,19 +7,19 @@
  *    `createPg*Store` اجرا می‌شوند. اگر PG و memory از هم واگرا شوند، یکی قرمز می‌شود — «انحرافِ
  *    پیاده‌سازی» را می‌گیرد (قیدِ صریحِ مالک).
  *
- * ۲. ★★ **اتمیک‌بودنِ چرخش:** N چرخشِ **همزمان** روی یک توکن. با `SELECT … FOR UPDATE` باید **دقیقاً
- *    یکی** موفق شود (بقیه reuse/invalid). این **همان خانواده‌ی باگِ `seq` در M2** است که زیرِ همزمانی
- *    ۴۳ از ۵۰۰ append را بی‌صدا می‌خورد — پس واقعی است، نه اختیاری.
+ * ۲. ★★ **اتمیک‌بودنِ چرخش:** N چرخشِ **همزمان** روی یک توکن. با `SELECT … FOR UPDATE` فقط **یکی** می‌چرخاند و
+ *    بقیه همان توکنِ تازه را پس می‌گیرند ([ADR-081](../ARCHITECTURE_DECISIONS.md#adr-081)). این **همان خانواده‌ی باگِ
+ *    `seq` در M2** است که زیرِ همزمانی ۴۳ از ۵۰۰ append را بی‌صدا می‌خورد — پس واقعی است، نه اختیاری.
  *
- *    ⚠️ **اثباتِ خودآزمون:** اگر `FOR UPDATE` را از `findByHash` برداری، چند چرخش هم‌زمان `used=false`
- *    می‌بینند و **بیش از یکی** موفق می‌شود → این تست **قرمز** می‌شود (okCount>1). با آن سد، همیشه ۱.
+ *    ⚠️ **اثباتِ خودآزمون:** اگر `FOR UPDATE` را از `findByHash` برداری، چند چرخش هم‌زمان توکن را نچرخیده می‌بینند
+ *    و ایندکسِ یکتا همه جز یکی را با خطا می‌اندازد → این چک **قرمز** می‌شود.
  *
  * مثلِ `db:smoke`/`db:fk-test` به Postgresِ زنده نیاز دارد و skip نمی‌شود.
  * اجرا: `pnpm db:store-test` (بعد از `pnpm db:up && pnpm db:migrate`).
  */
 import { randomUUID } from "node:crypto";
 
-import { RefreshError, rotateSession, startSession } from "@hamboom/auth-core";
+import { RefreshError, REUSE_GRACE_SECONDS, rotateSession, startSession } from "@hamboom/auth-core";
 import { databaseEnvSchema, loadEnv } from "@hamboom/config";
 
 import { createPgOtpStore } from "../apps/api/src/adapters/otp-store.ts";
@@ -30,6 +30,7 @@ import { createDbPool } from "../apps/api/src/plugins/db.ts";
 import type pg from "pg";
 
 const CONCURRENCY = 10;
+const SUCCESSOR_KEY = new Uint8Array(32).fill(7);
 
 interface Result {
   name: string;
@@ -37,15 +38,18 @@ interface Result {
   detail: string;
 }
 
-/** یک چرخش در تراکنشِ خودش — دقیقاً منطقِ endpointِ `/auth/refresh` (commit-on-reuse). */
+/** یک چرخش در تراکنشِ خودش — دقیقاً منطقِ endpointِ `/auth/refresh` (commit-on-reuse). توکنِ تازه یا کدِ رد. */
 async function rotateOnce(pool: pg.Pool, rawToken: string, ttl: number): Promise<string> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     try {
-      await rotateSession(createPgSessionStore(client), rawToken, { ttlSeconds: ttl });
+      const { refreshToken } = await rotateSession(createPgSessionStore(client), rawToken, {
+        ttlSeconds: ttl,
+        successorKey: SUCCESSOR_KEY,
+      });
       await client.query("COMMIT");
-      return "ok";
+      return refreshToken;
     } catch (error) {
       if (error instanceof RefreshError) {
         if (error.code === "reuse") {
@@ -63,32 +67,67 @@ async function rotateOnce(pool: pg.Pool, rawToken: string, ttl: number): Promise
   }
 }
 
-async function testConcurrentRotate(pool: pg.Pool, userId: string): Promise<Result> {
-  // توکنِ ریشه R برای این کاربر.
-  const rootToken = await startSession(createPgSessionStore(pool), userId, { ttlSeconds: 3600 });
-
-  // ★ N چرخشِ همزمانِ **همان** توکن.
-  const outcomes = await Promise.all(
-    Array.from({ length: CONCURRENCY }, () => rotateOnce(pool, rootToken, 3600)),
+/** تعدادِ ردیف‌های خانواده‌ی این نشست، و چندتایشان هنوز زنده‌اند. */
+async function familyOf(pool: pg.Pool, familyId: string): Promise<{ all: number; live: number }> {
+  const { rows } = await pool.query<{ all: number; live: number }>(
+    `SELECT count(*)::int AS all,
+            count(*) FILTER (WHERE rotated_at IS NULL AND revoked_at IS NULL)::int AS live
+       FROM auth_sessions WHERE family_id = $1`,
+    [familyId],
   );
-  const okCount = outcomes.filter((o) => o === "ok").length;
-  const ok = okCount === 1;
-  return {
-    name: `atomicity — ${CONCURRENCY} چرخشِ همزمانِ یک توکن → دقیقاً یکی موفق`,
-    ok,
-    detail: `okCount=${okCount} (باید ۱)؛ outcomes=[${outcomes.join(", ")}]${
-      ok ? "" : "  ← FOR UPDATE شکسته؟ چند چرخش markUsed را هم‌زمان دیدند (خانواده‌ی باگِ seq)"
-    }`,
-  };
+  return rows[0]!;
+}
+
+async function testConcurrentRotate(pool: pg.Pool, userId: string): Promise<Result[]> {
+  const familyId = randomUUID();
+  const rootToken = await startSession(createPgSessionStore(pool), userId, {
+    ttlSeconds: 3600,
+    newFamilyId: () => familyId,
+  });
+
+  // ★ N چرخشِ همزمانِ **همان** توکن. خطای دیتابیس هم یک نتیجه است، نه سقوطِ سنجه.
+  const outcomes = await Promise.all(
+    Array.from({ length: CONCURRENCY }, () =>
+      rotateOnce(pool, rootToken, 3600).catch((error: unknown) => `error:${String(error)}`),
+    ),
+  );
+  const distinct = [...new Set(outcomes)];
+  const family = await familyOf(pool, familyId);
+  const oneToken = distinct.length === 1 && distinct[0]!.length === 43;
+
+  // ★ بعد از مهلت همان توکنِ قبلی دزدی است و همه را می‌سوزاند، در دیتابیس.
+  await pool.query(
+    "UPDATE auth_sessions SET rotated_at = now() - make_interval(secs => $2) WHERE family_id = $1 AND rotated_at IS NOT NULL",
+    [familyId, REUSE_GRACE_SECONDS + 5],
+  );
+  const late = await rotateOnce(pool, rootToken, 3600);
+  const burned = await familyOf(pool, familyId);
+
+  return [
+    {
+      name: `atomicity — ${CONCURRENCY} چرخشِ همزمانِ یک توکن → یک چرخش، و همه همان توکنِ تازه را می‌گیرند`,
+      ok: oneToken && family.all === 2 && family.live === 1,
+      detail: `نتیجه‌های متفاوت=${distinct.length} (باید ۱)؛ ردیف=${family.all} (باید ۲)؛ زنده=${family.live} (باید ۱)${
+        oneToken ? "" : `  ← ${distinct.map((o) => o.slice(0, 90)).join(" · ")}`
+      }`,
+    },
+    {
+      name: "★★ توکنِ قبلی بعد از مهلت → reuse، و هیچ ردیفِ زنده‌ای نمی‌مانَد",
+      ok: late === "reuse" && burned.live === 0,
+      detail: `نتیجه=${late.length === 43 ? "توکن" : late}؛ زنده=${burned.live}`,
+    },
+  ];
 }
 
 /**
  * ★★ تستِ **قطعیِ** قفل — برخلافِ `testConcurrentRotate` که به تایمینگ وابسته است (چون
  * قفلِ نوشتنِ `markUsed` هم تا حدی سریالی می‌کند)، این مستقیم می‌سنجد که `findByHash`ِ **دومِ**
  * همزمان تا commit/rollbackِ اولی **بلاک** می‌شود. بردنِ `FOR UPDATE` این را **قطعاً** قرمز می‌کند:
- * بدونِ قفلِ خواندن، خواننده‌ی دوم بی‌درنگ برمی‌گردد و `used=false`ِ کهنه می‌بیند — همان حفره.
+ * بدونِ قفلِ خواندن، خواننده‌ی دوم بی‌درنگ برمی‌گردد و ردیف را نچرخیده می‌بیند — همان حفره.
+ *
+ * ★ و `peek` برعکس: باید از کنارِ همان قفل رد شود، وگرنه تلاشِ دوباره و خروجِ هم‌زمان به بن‌بست می‌رسند.
  */
-async function testForUpdateLocks(pool: pg.Pool, userId: string): Promise<Result> {
+async function testForUpdateLocks(pool: pg.Pool, userId: string): Promise<Result[]> {
   // ★ مستقیم insert/findByHash روی یک `tokenHash` مشترک (نه startSize که توکنِ **خام** می‌دهد و
   //    findByHash **هش** می‌خواهد). این‌طور دقیقاً همان متدی که قفل می‌گذارد را می‌سنجیم.
   const tokenHash = randomUUID();
@@ -96,7 +135,7 @@ async function testForUpdateLocks(pool: pg.Pool, userId: string): Promise<Result
     tokenHash,
     familyId: randomUUID(),
     sub: userId,
-    used: false,
+    rotatedAt: null,
     expiresAt: Math.floor(Date.now() / 1000) + 3600,
   });
 
@@ -109,8 +148,16 @@ async function testForUpdateLocks(pool: pg.Pool, userId: string): Promise<Result
     // c1 سطر را با findByHash (FOR UPDATE) قفل می‌کند.
     const r1 = await createPgSessionStore(c1).findByHash(tokenHash);
     if (r1 === null) {
-      return { name: "atomicity — قفلِ خواندن", ok: false, detail: "c1 نتوانست ردیف را پیدا کند" };
+      return [
+        { name: "atomicity — قفلِ خواندن", ok: false, detail: "c1 نتوانست ردیف را پیدا کند" },
+      ];
     }
+    const peeked = await Promise.race([
+      createPgSessionStore(pool)
+        .peek(tokenHash)
+        .then((r) => r !== null),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 400)),
+    ]);
 
     // c2 همان را می‌خواند — با FOR UPDATE باید تا آزادشدنِ قفلِ c1 معطل بماند.
     let c2Resolved = false;
@@ -127,13 +174,20 @@ async function testForUpdateLocks(pool: pg.Pool, userId: string): Promise<Result
     await c2Find;
     await c2.query("ROLLBACK");
 
-    return {
-      name: "atomicity — findByHashِ دومِ همزمان با FOR UPDATE بلاک می‌شود (قطعی)",
-      ok: blocked,
-      detail: blocked
-        ? "c2 تا rollbackِ c1 معطل ماند — قفلِ سطرِ خواندن کار می‌کند"
-        : "c2 بی‌درنگ برگشت — FOR UPDATE شکسته؟ دو خواننده used=falseِ کهنه می‌بینند (خانواده‌ی باگِ seq)",
-    };
+    return [
+      {
+        name: "atomicity — findByHashِ دومِ همزمان با FOR UPDATE بلاک می‌شود (قطعی)",
+        ok: blocked,
+        detail: blocked
+          ? "c2 تا rollbackِ c1 معطل ماند — قفلِ سطرِ خواندن کار می‌کند"
+          : "c2 بی‌درنگ برگشت — FOR UPDATE شکسته؟ دو خواننده ردیف را نچرخیده می‌بینند (خانواده‌ی باگِ seq)",
+      },
+      {
+        name: "peek پشتِ همان قفل نمی‌ایستد (قطعی)",
+        ok: peeked,
+        detail: peeked ? "بی‌درنگ خواند" : "پشتِ قفل ماند — خروجِ هم‌زمان می‌تواند به بن‌بست برسد",
+      },
+    ];
   } finally {
     c1.release();
     c2.release();
@@ -188,8 +242,8 @@ async function main(): Promise<void> {
       }
     }
 
-    results.push(await testForUpdateLocks(pool, userId)); // ★ FOR UPDATE را قطعی می‌سنجد
-    results.push(await testConcurrentRotate(pool, userId)); // end-to-end: دقیقاً یکی موفق
+    results.push(...(await testForUpdateLocks(pool, userId))); // ★ FOR UPDATE را قطعی می‌سنجد
+    results.push(...(await testConcurrentRotate(pool, userId))); // end-to-end: دقیقاً یک چرخش
   } finally {
     await pool.query("DELETE FROM users WHERE id = $1", [userId]); // cascade → auth_sessions
     await pool.query("DELETE FROM otp_challenges WHERE destination LIKE 'conftest-%'");

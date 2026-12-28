@@ -26,18 +26,18 @@ export interface StoreCase {
 
 export const sessionStoreCases: StoreCase[] = [
   {
-    name: "insert سپس findByHash رکورد را با فیلدهای درست می‌دهد (used=false)",
+    name: "insert سپس findByHash رکورد را با فیلدهای درست می‌دهد (نچرخیده)",
     run: async (store, sub) => {
       const tokenHash = randomUUID();
       const familyId = randomUUID();
       const expiresAt = nowSec() + 1000;
-      await store.insert({ tokenHash, familyId, sub, used: false, expiresAt });
+      await store.insert({ tokenHash, familyId, sub, rotatedAt: null, expiresAt });
       const rec = await store.findByHash(tokenHash);
       assert(rec !== null, "رکوردِ درج‌شده باید پیدا شود");
       assert(rec!.tokenHash === tokenHash, "tokenHash");
       assert(rec!.familyId === familyId, "familyId");
       assert(rec!.sub === sub, "sub");
-      assert(rec!.used === false, "used باید false باشد");
+      assert(rec!.rotatedAt === null, "توکنِ تازه نباید چرخیده باشد");
       assert(rec!.expiresAt === expiresAt, `expiresAt (${rec!.expiresAt} ≠ ${expiresAt})`);
     },
   },
@@ -48,19 +48,39 @@ export const sessionStoreCases: StoreCase[] = [
     },
   },
   {
-    name: "markUsed → used=true در findِ بعدی",
+    name: "markUsed → findِ بعدی همان زمانِ چرخش را می‌دهد",
     run: async (store, sub) => {
       const tokenHash = randomUUID();
       await store.insert({
         tokenHash,
         familyId: randomUUID(),
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
-      await store.markUsed(tokenHash);
+      const at = nowSec() - 7;
+      await store.markUsed(tokenHash, at);
       const rec = await store.findByHash(tokenHash);
-      assert(rec !== null && rec.used === true, "بعد از markUsed باید used=true باشد");
+      assert(rec?.rotatedAt === at, `زمانِ چرخش (${String(rec?.rotatedAt)} ≠ ${String(at)})`);
+    },
+  },
+  {
+    // ★ ADR-081: مهلتِ توکنِ قبلی با همین یکی می‌فهمد توکنِ تازه هنوز دست‌نخورده است یا نه.
+    name: "peek همان findByHash است: زنده، چرخیده، ناشناخته، سوخته",
+    run: async (store, sub) => {
+      const tokenHash = randomUUID();
+      const familyId = randomUUID();
+      const expiresAt = nowSec() + 1000;
+      assert((await store.peek(tokenHash)) === null, "ناشناخته باید null بدهد");
+      await store.insert({ tokenHash, familyId, sub, rotatedAt: null, expiresAt });
+      const rec = await store.peek(tokenHash);
+      assert(rec?.sub === sub && rec.familyId === familyId, "فیلدهای رکورد");
+      assert(rec?.rotatedAt === null, "نچرخیده");
+      const at = nowSec();
+      await store.markUsed(tokenHash, at);
+      assert((await store.peek(tokenHash))?.rotatedAt === at, "چرخیده");
+      await store.burnFamily(familyId);
+      assert((await store.peek(tokenHash)) === null, "سوخته باید null بدهد");
     },
   },
   {
@@ -69,8 +89,20 @@ export const sessionStoreCases: StoreCase[] = [
       const familyId = randomUUID();
       const t1 = randomUUID();
       const t2 = randomUUID();
-      await store.insert({ tokenHash: t1, familyId, sub, used: false, expiresAt: nowSec() + 1000 });
-      await store.insert({ tokenHash: t2, familyId, sub, used: true, expiresAt: nowSec() + 1000 });
+      await store.insert({
+        tokenHash: t1,
+        familyId,
+        sub,
+        rotatedAt: null,
+        expiresAt: nowSec() + 1000,
+      });
+      await store.insert({
+        tokenHash: t2,
+        familyId,
+        sub,
+        rotatedAt: null,
+        expiresAt: nowSec() + 1000,
+      });
       await store.burnFamily(familyId);
       assert((await store.findByHash(t1)) === null, "t1 بعد از burn باید null");
       assert((await store.findByHash(t2)) === null, "t2 بعد از burn باید null");
@@ -87,14 +119,14 @@ export const sessionStoreCases: StoreCase[] = [
         tokenHash: tA,
         familyId: famA,
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
       await store.insert({
         tokenHash: tB,
         familyId: famB,
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
       await store.burnFamily(famA);
@@ -114,14 +146,14 @@ export const sessionStoreCases: StoreCase[] = [
         tokenHash: t1,
         familyId: randomUUID(),
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
       await store.insert({
         tokenHash: t2,
         familyId: randomUUID(),
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
       // یک ردیفِ **چرخانده‌شده** هم هست: می‌سوزد ولی در عدد نمی‌آید (عدد = نشست‌های زنده، یافته‌ی ۵٫۵).
@@ -130,10 +162,10 @@ export const sessionStoreCases: StoreCase[] = [
         tokenHash: t3,
         familyId: randomUUID(),
         sub,
-        used: false,
+        rotatedAt: null,
         expiresAt: nowSec() + 1000,
       });
-      await store.markUsed(t3);
+      await store.markUsed(t3, nowSec());
       const n = await store.revokeAllForUser(sub);
       assert(n === 2, `باید دقیقاً ۲ نشستِ زنده شمرده شود، نه ردیفِ چرخانده (${String(n)})`);
       assert((await store.findByHash(t1)) === null, "t1 بعد از revokeAll باید null");

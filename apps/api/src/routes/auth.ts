@@ -243,6 +243,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       try {
         rotated = await rotateSession(createPgSessionStore(client), raw, {
           ttlSeconds: deps.refreshTtlSeconds,
+          successorKey: deps.secret,
         });
       } catch (error) {
         if (error instanceof RefreshError) {

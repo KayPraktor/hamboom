@@ -13,6 +13,7 @@
 - **`signRtToken(secret, claims, ttl)` / verify** — توکنِ کوتاه‌عمرِ اتصالِ realtime (HS256).
   ⚠️ `exp` را **خودِ امضاکننده** از ثانیه می‌سازد (قفلِ `exp`، [ADR-011](../../ARCHITECTURE_DECISIONS.md#adr-011)).
 - **JWT + refreshِ چرخشی** — accessِ کوتاه‌عمر + refreshی که با هر مصرف **می‌چرخد** (نشتِ یک refresh = یک پنجره‌ی کوتاه).
+  توکنِ قبلی ۳۰ ثانیه همان توکنِ تازه را پس می‌گیرد، برای جوابی که در راه گم شده ([ADR-081](../../ARCHITECTURE_DECISIONS.md#adr-081)).
 - **OTP** — تولید/سنجش با `code_hash` (کدِ خام هرگز ذخیره نمی‌شود، P7)؛ درگاهِ پیامک یک **پورت** است
   (`SmsProvider`) با `createMockSmsProvider`ِ dev که کد را در لاگ چاپ می‌کند (بدونِ حسابِ واقعی، P3).
 - **`maskPhone`** — ماسکِ شماره برای لاگ (P7).

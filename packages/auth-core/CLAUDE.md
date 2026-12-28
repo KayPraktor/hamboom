@@ -27,6 +27,9 @@
    `createAuthCoreBoardAuthority` یک شیءِ **هم‌شکل** می‌سازد و فاز ۷ با `satisfies BoardAuthority` تزریق
    می‌کند + `TokenError` را به کدِ پروتکلی نگاشت می‌دهد (الگوی `StorageSnapshotStore`).
 
+7. ★★ **مهلتِ توکنِ قبلی ([ADR-081](../../ARCHITECTURE_DECISIONS.md#adr-081)) سه شرط دارد و هر سه لازم‌اند:** تا `REUSE_GRACE_SECONDS` بعد از چرخشِ **اول** · فقط تا وقتی توکنِ تازه **مصرف نشده** ·
+   و **همان** توکنِ تازه پس داده می‌شود، نه یکی دیگر. با توکنِ دوم دو شاخه‌ی زنده در یک نشست می‌مانَد و دزد دیگر پیدا نمی‌شود. ⚠️ توکنِ تازه را فقط با `peek` (بی‌قفل) بخوان، وگرنه راهِ بن‌بست با خروجِ هم‌زمان باز می‌شود.
+
 ## ساختار
 
 | فایل | چیست | گام |
@@ -34,7 +37,7 @@
 | `src/tokens.ts` | JWT (jose): `signRtToken`/`verifyRtToken` (قفلِ exp) + access | ۴٫۱ |
 | `src/roles.ts` | `effectiveBoardRole` (ADR-012، OD-1/OD-3) | ۴٫۲ |
 | `src/board-authority.ts` | `AuthCoreBoardAuthority` (verify + currentRole) + `BoardAccessReader` | ۴٫۳ |
-| `src/refresh.ts` | refreshِ چرخشی + تشخیصِ استفاده‌ی مجدد (سوزاندنِ خانواده) + `SessionStore` | ۴٫۱ |
+| `src/refresh.ts` | refreshِ چرخشی + تشخیصِ استفاده‌ی مجدد (سوزاندنِ خانواده) + مهلتِ جوابِ گم‌شده + `SessionStore` | ۴٫۱ · ADR-081 |
 | `src/otp.ts` | OTP (hash، rate-limit، ضدِ enumeration، P7) + `SmsProvider`/Mock + `OtpStore` | ۴٫۴ |
 | `probe/jose-probe.ts` | ⚠️ probeِ jose (خارج از verify) — رفتارِ exp/alg:none | ۴٫۱ |
 
@@ -51,4 +54,4 @@ node packages/auth-core/probe/jose-probe.ts   # رفتارِ jose
 جدول‌های `users`/`auth_sessions`/`otp_challenges` و **پیاده‌سازیِ DBِ پورت‌ها** (`BoardAccessReader`،
 `SessionStore`، `OtpStore`) — کارِ `apps/api` (فاز ۵)؛ endpointهای HTTP احراز هویت؛ و سوییچِ کاوه‌نگار
 (env). ⚠️ **قیدِ فاز ۵:** «یافتن+markUsed»ِ `rotateSession` باید در **یک تراکنشِ DB** اتمی باشد
-(`SELECT … FOR UPDATE`)، وگرنه دو درخواستِ همزمانِ سالم هر دو `used=false` می‌بینند. منطق کامل است.
+(`SELECT … FOR UPDATE`)، وگرنه دو درخواستِ همزمانِ سالم هر دو توکن را نچرخیده می‌بینند. منطق کامل است.

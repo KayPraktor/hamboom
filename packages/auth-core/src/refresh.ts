@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 /**
  * refreshِ چرخشی با تشخیصِ استفاده‌ی مجدد — [ADR-011](../../../ARCHITECTURE_DECISIONS.md#adr-011).
@@ -11,10 +11,17 @@ import { createHash, randomBytes } from "node:crypto";
  * چرخش‌های یک ورود) باطل می‌شود، نه فقط ردِ همان یکی. هرکه دوم استفاده کند گیر می‌افتد و ابطال
  * هر دو طرف (کاربر و مهاجم) را بیرون می‌اندازد.
  *
- * ⚠️ **قیدِ اتمی‌بودن برای فاز ۵:** «یافتن + چک + markUsed» باید در **یک تراکنشِ DB** (`SELECT …
- * FOR UPDATE`) باشد، وگرنه دو درخواستِ همزمانِ سالم هر دو `used=false` می‌بینند. نمونه‌ی حافظه‌ای
- * تک‌رشته‌ای است پس اینجا مسئله نیست؛ پیاده‌سازیِ Postgresِ فاز ۵ باید اتمی باشد.
+ * ★★ **یک استثنا، جوابِ گم‌شده** ([ADR-081](../../../ARCHITECTURE_DECISIONS.md#adr-081)): سرور چرخانده ولی مرورگر
+ * توکنِ تازه را نگرفته، یا دو تب با هم با یک کوکی آمده‌اند. تا `REUSE_GRACE_SECONDS` بعد از چرخش، و فقط تا وقتی
+ * توکنِ تازه **مصرف نشده**، توکنِ قبلی **همان** توکنِ تازه را پس می‌گیرد. توکنِ دومی ساخته نمی‌شود، پس دزدی که در
+ * مهلت آمده همان توکنِ کاربر را دارد و با چرخشِ بعدی گیر می‌افتد.
+ *
+ * ⚠️ **قیدِ اتمی‌بودن:** «یافتن + چک + markUsed» باید در **یک تراکنشِ DB** (`SELECT … FOR UPDATE`) باشد، وگرنه دو
+ * درخواستِ همزمان هر دو توکن را نچرخیده می‌بینند. نمونه‌ی حافظه‌ای تک‌رشته‌ای است و این مسئله را ندارد.
  */
+
+/** مهلتِ توکنِ قبلی بعد از چرخش. تلاش‌های پشتِ هم ِ وب ۷ ثانیه است؛ بقیه جا برای شبکه‌ای است که دیر خبر می‌دهد. */
+export const REUSE_GRACE_SECONDS = 30;
 
 /** رکوردِ نشست در store — پیاده‌سازیِ DBش (`auth_sessions`) فاز ۵. */
 export interface SessionRecord {
@@ -23,16 +30,22 @@ export interface SessionRecord {
   /** خانواده: همه‌ی چرخش‌های یک ورود. */
   familyId: string;
   sub: string;
-  /** آیا این توکن قبلاً چرخانده شده؟ (یک‌بارمصرف) */
-  used: boolean;
+  /** زمانِ چرخش (unix seconds، ساعتِ همان سروری که چرخاند)؛ `null` یعنی هنوز مصرف نشده. */
+  rotatedAt: number | null;
   /** unix seconds. */
   expiresAt: number;
 }
 
 export interface SessionStore {
+  /** ★ ردیف را تا پایانِ تراکنش قفل می‌کند. */
   findByHash(tokenHash: string): Promise<SessionRecord | null>;
+  /**
+   * همان، **بی‌قفل**. ⚠️ توکنِ تازه را فقط با این بخوان: چرخش از قبل توکنِ قبلی را قفل کرده، و خروجِ هم‌زمان همین
+   * دو ردیف را به ترتیبِ برعکس قفل می‌کند؛ با قفلِ دوم به بن‌بست می‌رسند.
+   */
+  peek(tokenHash: string): Promise<SessionRecord | null>;
   insert(record: SessionRecord): Promise<void>;
-  markUsed(tokenHash: string): Promise<void>;
+  markUsed(tokenHash: string, at: number): Promise<void>;
   /** ★★ کلِ خانواده را باطل کن (نشانه‌ی دزدی). */
   burnFamily(familyId: string): Promise<void>;
   /**
@@ -63,10 +76,21 @@ export interface RefreshConfig {
   newFamilyId?: () => string;
 }
 
+export interface RotateConfig extends RefreshConfig {
+  /** رازِ سرور؛ توکنِ تازه از توکنِ قبلی **و این** ساخته می‌شود، پس بدونِ آن حدس‌زدنی نیست. */
+  successorKey: Uint8Array;
+}
+
 const sha256hex = (s: string): string => createHash("sha256").update(s).digest("hex");
 const nowSeconds = (clock?: () => number): number => Math.floor((clock?.() ?? Date.now()) / 1000);
 const defaultToken = (): string => randomBytes(32).toString("base64url");
 const defaultFamily = (): string => randomBytes(16).toString("hex");
+/**
+ * توکنِ بعدی، همیشه همان برای همان توکنِ قبلی: در store فقط هش هست، پس پس‌دادنِ توکنِ گم‌شده یعنی **دوباره
+ * ساختنش**. پیشوند کاربردِ این راز را از امضای JWT جدا می‌کند.
+ */
+const successorOf = (key: Uint8Array, rawToken: string): string =>
+  createHmac("sha256", key).update(`hamboom:refresh-successor:${rawToken}`).digest("base64url");
 
 /** ورودِ نو → خانواده‌ی تازه + توکنِ ریشه. راوِ توکن را برمی‌گرداند (فقط همین‌جا دیده می‌شود). */
 export async function startSession(
@@ -79,7 +103,7 @@ export async function startSession(
     tokenHash: sha256hex(token),
     familyId: (config.newFamilyId ?? defaultFamily)(),
     sub,
-    used: false,
+    rotatedAt: null,
     expiresAt: nowSeconds(config.clock) + config.ttlSeconds,
   });
   return token;
@@ -94,30 +118,38 @@ export interface RotateResult {
 export async function rotateSession(
   store: SessionStore,
   rawToken: string,
-  config: RefreshConfig,
+  config: RotateConfig,
 ): Promise<RotateResult> {
   const hash = sha256hex(rawToken);
   const record = await store.findByHash(hash);
   if (record === null) throw new RefreshError("invalid", "refresh نامعتبر است");
 
-  if (record.used) {
+  const now = nowSeconds(config.clock);
+  const next = successorOf(config.successorKey, rawToken);
+  const nextHash = sha256hex(next);
+
+  if (record.rotatedAt !== null) {
+    // قدرِ مطلق: ساعتی که عقب رفته نباید مهلت را باز نگه دارد.
+    if (Math.abs(now - record.rotatedAt) <= REUSE_GRACE_SECONDS) {
+      const successor = await store.peek(nextHash);
+      if (successor?.rotatedAt === null) return { sub: record.sub, refreshToken: next };
+    }
     // ★★ استفاده‌ی مجدد از توکنِ چرخانده‌شده = نشانه‌ی نشت → کلِ خانواده می‌سوزد.
     await store.burnFamily(record.familyId);
     throw new RefreshError("reuse", "استفاده‌ی مجدد از refresh — کلِ نشست باطل شد");
   }
 
-  if (record.expiresAt <= nowSeconds(config.clock)) {
+  if (record.expiresAt <= now) {
     throw new RefreshError("expired", "refresh منقضی شده است");
   }
 
-  await store.markUsed(hash);
-  const next = (config.newToken ?? defaultToken)();
+  await store.markUsed(hash, now);
   await store.insert({
-    tokenHash: sha256hex(next),
+    tokenHash: nextHash,
     familyId: record.familyId,
     sub: record.sub,
-    used: false,
-    expiresAt: nowSeconds(config.clock) + config.ttlSeconds,
+    rotatedAt: null,
+    expiresAt: now + config.ttlSeconds,
   });
   return { sub: record.sub, refreshToken: next };
 }
@@ -136,15 +168,17 @@ export async function endSession(store: SessionStore, rawToken: string): Promise
 /** نمونه‌ی حافظه‌ای برای تست — پیاده‌سازیِ DB فاز ۵. */
 export function createMemorySessionStore(): SessionStore {
   const byHash = new Map<string, SessionRecord>();
+  const find = (h: string) => Promise.resolve(byHash.get(h) ?? null);
   return {
-    findByHash: (h) => Promise.resolve(byHash.get(h) ?? null),
+    findByHash: find,
+    peek: find,
     insert: (r) => {
       byHash.set(r.tokenHash, { ...r });
       return Promise.resolve();
     },
-    markUsed: (h) => {
+    markUsed: (h, at) => {
       const r = byHash.get(h);
-      if (r) r.used = true;
+      if (r) r.rotatedAt = at;
       return Promise.resolve();
     },
     burnFamily: (fam) => {
@@ -157,7 +191,7 @@ export function createMemorySessionStore(): SessionStore {
       for (const [h, r] of byHash)
         if (r.sub === sub) {
           byHash.delete(h);
-          if (!r.used && r.expiresAt > now) n += 1;
+          if (r.rotatedAt === null && r.expiresAt > now) n += 1;
         }
       return Promise.resolve(n);
     },
